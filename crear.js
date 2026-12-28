@@ -150,29 +150,79 @@ async function haceVideo(o, aviso) {
 }
 async function talCual() { const m = ed.medios[0]; await salta(m.v, Math.min(1, m.dura / 2)); return { video: m.archivo, portada: await new Promise((r) => lienzoDe(m.v, m.v.videoWidth, m.v.videoHeight, 1920).toBlob(r, 'image/jpeg', .86)) }; }
 
-// ---------- no perder las fotos al salir a iniciar sesión ----------
+// ---------- no perder las fotos si se cierra la app mientras Claude trabaja ----------
 const caja0 = (modo, f) => new Promise((ok, mal) => { const a = indexedDB.open('mis-redes-crear', 1); a.onupgradeneeded = () => a.result.createObjectStore('ed'); a.onerror = () => mal(a.error); a.onsuccess = () => { const t = a.result.transaction('ed', modo), q = f(t.objectStore('ed')); t.oncomplete = () => { a.result.close(); ok(q.result); }; t.onerror = () => mal(t.error); }; });
+const borraEd = () => caja0('readwrite', (s) => s.delete(1)).catch(() => {});
 async function guardaEd() {
-  if (!ed?.medios.length) return; const g = act().g;
-  try { await caja0('readwrite', (s) => s.put({ cuando: Date.now(), cuenta: ed.cuenta, idea: ed.idea, archivos: ed.medios.map((m) => m.archivo), textos: ed.base.esc.map((f) => f.texto), cierre: g.cierre, texto: g.texto }, 1)); } catch { /* sin sitio: se vuelven a elegir */ }
+  const g = act().g;
+  try { await caja0('readwrite', (s) => s.put({ cuando: Date.now(), cuenta: ed.cuenta, idea: ed.idea, archivos: ed.medios.map((m) => m.archivo), textos: ed.base.esc.map((f) => f.texto), cierre: g.cierre, texto: g.texto }, 1)); } catch { /* sin sitio: si se cierra la app, se vuelven a elegir */ }
 }
+// Devuelve las fotos en su orden; null en las que ya no se pueden abrir
 async function traeEd() {
-  let d; try { d = await caja0('readonly', (s) => s.get(1)); if (d) await caja0('readwrite', (s) => s.delete(1)); } catch { return; } if (!d || Date.now() - d.cuando > 36e5) return;
-  ed = Object.assign(nuevoEd(), { cuenta: d.cuenta, idea: d.idea }); ed.base.cierre = d.cierre; ed.base.texto = d.texto;
-  for (const [i, a] of d.archivos.entries()) try { const m = await leeMedio(a); ed.medios.push(m); ed.base.esc.push({ ...escenaDe(m, d.archivos.length === 1), texto: d.textos[i] || '' }); } catch { /* ese ya no se puede abrir */ }
-  propon();
+  let d; try { d = await caja0('readonly', (s) => s.get(1)); } catch { return []; } if (!d || Date.now() - d.cuando > 36e5) return []; const l = [];
+  for (const a of d.archivos) l.push(await leeMedio(a).catch(() => null)); if (ed) return []; // mientras se abrían, ha empezado otro
+  ed = Object.assign(nuevoEd(), { cuenta: d.cuenta, idea: d.idea }); ed.base.cierre = d.cierre; ed.base.texto = d.texto; ed.medios = l.filter(Boolean);
+  ed.base.esc = l.flatMap((m, i) => (m ? [{ ...escenaDe(m, l.length === 1), texto: d.textos[i] || '' }] : [])); propon(); return l;
 }
 
 // ---------- la IA ----------
+const KP = 'mis-redes-pedido', diIA = (t) => { const x = $('#ia-aviso'); if (x) x.textContent = t; }, b64de = (k) => lienzoDe(k, k.width, k.height, 640).toDataURL('image/jpeg', .75).split(',')[1];
+let espera = null, enviados = [];
+// Añade las propuestas de la IA. l = las fotos y vídeos que se enviaron, en su orden
+function ponIA(props, l) {
+  if (!ed) return; const nuevas = props.map((p) => ({ ia: true, nombre: p.nombre, estilo: p.estilo, mover: p.mover, paso: p.paso, ritmo: RIA[p.ritmo], color: p.color, g: { esc: p.escenas.filter((x) => ed.medios.includes(l[x.medio])).map((x) => ({ ...escenaDe(l[x.medio], ed.medios.length === 1), texto: x.texto })), cierre: p.cierre, texto: p.publicacion } })).filter((o) => o.g.esc.length);
+  if (!nuevas.length) return toast('Las propuestas eran para fotos que ya has quitado.'); ed.ops = [...nuevas, ...ed.ops.filter((o) => !o.ia || o.marca)]; ed.sel = 0; tVista = 0;
+  if (vista === 'crear') { repinta(); $('#paso3')?.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion:reduce)').matches ? 'auto' : 'smooth' }); } toast(`Listo: ${nuevas.length} vídeos para elegir${vista === 'crear' ? '' : ' en Crear'}. Revisa los datos antes de publicar.`);
+}
+const faltaIA = () => { const c = cta(ed.cuenta); if (!ed.medios.length) return !toast('Primero añade fotos o vídeos.'); if (!c.datos && !ed.idea.trim()) { altaDatos(c); toast(NOT.sin_datos); return true; } return false; };
 async function pideIA() {
-  if (haciendo) return; const c = cta(ed.cuenta); if (!ed.medios.length) return toast('Primero añade fotos o vídeos.'); if (!hayIA()) return altaIA(); if (!c.datos && !ed.idea.trim()) { toast(NOT.sin_datos); return altaDatos(c); }
-  haciendo = true; para(); $('#editor').inert = true; const di = (t) => { const x = $('#ia-aviso'); if (x) x.textContent = t; }; di('La IA está mirando tus imágenes y preparando tres vídeos. Tarda hasta un minuto…');
+  if (haciendo) return; if (espera) return toast('Claude ya está preparando tus vídeos.'); if (!hayIA()) return altaIA(); if (faltaIA()) return;
+  const c = cta(ed.cuenta), l = [...ed.medios]; espera = { l }; diIA('Enviando tus fotos a Claude…');
   try {
-    const b64 = (k) => lienzoDe(k, k.width, k.height, 640).toDataURL('image/jpeg', .75).split(',')[1], n = ed.medios.length;
-    const r = (await pide(c, '', { accion: 'ia', idea: ed.idea.trim(), medios: ed.medios.map((m) => (m.v ? { tipo: 'video', dura: m.dura, img: [m.cuadros[0], m.cuadros[m.cuadros.length >> 1]].map(b64) } : { tipo: 'foto', img: [b64(m.img)] })) })).propuestas;
-    const nuevas = r.map((p) => ({ ia: true, nombre: p.nombre, estilo: p.estilo, mover: p.mover, paso: p.paso, ritmo: RIA[p.ritmo], color: p.color, g: { esc: p.escenas.map((x) => ({ ...escenaDe(ed.medios[x.medio], n === 1), texto: x.texto })), cierre: p.cierre, texto: p.publicacion } }));
-    ed.ops = [...nuevas, ...ed.ops.filter((o) => !o.ia || o.marca)]; ed.sel = 0; tVista = 0; haciendo = false; repinta(); $('#paso3').scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion:reduce)').matches ? 'auto' : 'smooth' }); toast('Listo: tres vídeos para elegir. Revisa los datos antes de publicar.');
-  } catch (x) { di(''); if (['ia_falta', 'ia_clave'].includes(x.message)) { datos[centro().id].ia = null; altaIA(); } else malT(x, 'No se ha podido usar la IA. Prueba otra vez.'); } finally { haciendo = false; const q = $('#editor'); if (q) q.inert = false; }
+    const r = await pide(c, '', { accion: 'ia', idea: ed.idea.trim(), medios: l.map((m) => (m.v ? { tipo: 'video', dura: m.dura, img: [m.cuadros[0], m.cuadros[m.cuadros.length >> 1]].map(b64de) } : { tipo: 'foto', img: [b64de(m.img)] })) });
+    if (!r.pedido) { espera = null; diIA(''); return ponIA(r.propuestas, l); }
+    localStorage.setItem(KP, JSON.stringify({ id: r.pedido, cuenta: c.id, t: Date.now() })); if (ed) await guardaEd(); mira(r.pedido, c.id, Date.now(), l);
+  } catch (x) { espera = null; diIA(''); if (['ia_falta', 'ia_clave'].includes(x.message)) { datos[centro().id].ia = null; altaIA(); } malT(x, 'No se ha podido usar Claude. Prueba otra vez.'); }
+}
+const avisoIA = () => { const s = Math.round((Date.now() - espera.t) / 1000); return `Claude está preparando tus vídeos: ${s < 60 ? `${s} s` : `${Math.floor(s / 60)} min ${s % 60} s`}. Puede tardar unos minutos. Puedes seguir usando la app.`; };
+// Pregunta cada pocos segundos hasta que Claude termine
+async function mira(id, cuenta, t, l) {
+  espera = { l, t }; const reloj = setInterval(() => espera && diIA(avisoIA()), 1000), fin = () => { clearInterval(reloj); espera = null; localStorage.removeItem(KP); borraEd(); diIA(''); }; diIA(avisoIA());
+  for (let fallos = 0; ;) {
+    await new Promise((r) => setTimeout(r, 5000));
+    try { const r = await pide(cta(cuenta), '', { accion: 'ia_ver', pedido: id }); fallos = 0; if (r.estado === 'listo') { fin(); return ponIA(r.propuestas, l); } } catch (x) { if (x.message === 'ia_fallo' || ++fallos > 12) { fin(); return toast(x.message === 'ia_fallo' ? 'Claude no ha podido terminarlo. Prueba otra vez.' : 'Se ha perdido la conexión. Prueba otra vez.'); } }
+  }
+}
+// Al abrir la app otra vez, recupera lo que Claude estaba haciendo
+async function sigueIA() {
+  let p; try { p = JSON.parse(localStorage.getItem(KP)); } catch { /* nada pendiente */ } if (!p || espera || ed) return; if (Date.now() - p.t > 36e5 || !cta(p.cuenta)) { localStorage.removeItem(KP); return borraEd(); }
+  espera = { l: [], t: p.t }; const l = await traeEd(); if (!l.some(Boolean)) { espera = null; localStorage.removeItem(KP); return borraEd(); } if (vista === 'crear') repinta(); mira(p.id, p.cuenta, p.t, l);
+}
+// ChatGPT o Gemini: no dejan conectarse, así que se copia y se pega. Todas las fotos van en una sola imagen, numeradas
+function hoja() {
+  const n = ed.medios.length, col = n < 3 ? n : n < 5 ? 2 : 3, w = 480, h = 640, c = document.createElement('canvas'); c.width = col * w; c.height = Math.ceil(n / col) * h; const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height);
+  ed.medios.forEach((m, i) => { const k = m.v ? m.cuadros[m.cuadros.length >> 1] : m.img, a = (i % col) * w, b = Math.floor(i / col) * h, z = Math.min((w - 12) / k.width, (h - 12) / k.height); x.drawImage(k, a + (w - k.width * z) / 2, b + (h - k.height * z) / 2, k.width * z, k.height * z); x.fillStyle = '#14181b'; x.fillRect(a + 6, b + 6, m.v ? 250 : 90, 84); x.fillStyle = '#fff'; x.font = '700 56px sans-serif'; x.textBaseline = 'middle'; x.fillText(m.v ? `${i} vídeo` : String(i), a + 26, b + 50); }); return c;
+}
+let partes = null;
+async function otraIA(k) {
+  if (haciendo || faltaIA()) return; const [n, web] = WEBS[k]; caja('<p class="sv" role="status">Preparando…</p>', `Con ${n}`);
+  try {
+    const c = hoja(); enviados = [...ed.medios]; const [{ texto }, jpg, png] = await Promise.all([pide(cta(ed.cuenta), '', { accion: 'ia_texto', idea: ed.idea.trim() }), new Promise((r) => c.toBlob(r, 'image/jpeg', .85)), new Promise((r) => c.toBlob(r, 'image/png'))]);
+    partes = { texto, png, jpg: new File([jpg], 'mis-fotos.jpg', { type: 'image/jpeg' }) }; const comparte = matchMedia('(pointer:coarse)').matches && navigator.canShare?.({ files: [partes.jpg] });
+    caja(`<p>Usa el ${n} que ya tienes, sin pagar nada aparte. ${n} no deja conectarse a otras apps, así que se copia y se pega.</p><ol class="pasos">
+<li>Copia las instrucciones y pégalas en ${n}.<br><button type="button" class="bot p" data-a="ia-parte" data-x="texto">Copiar instrucciones</button></li>
+<li>${comparte ? `Envía la imagen con tus fotos a ${n}.<br><button type="button" class="bot p" data-a="ia-parte" data-x="comparte">Enviar imagen</button>` : 'Copia también la imagen con tus fotos y pégala al lado.<br><button type="button" class="bot p" data-a="ia-parte" data-x="png">Copiar imagen</button>'} <button type="button" class="bot" data-a="ia-parte" data-x="guarda">Guardar imagen</button></li>
+<li><a class="bot" href="${web}" target="_blank" rel="noopener noreferrer">Abrir ${n}</a></li>
+<li><form class="tk-pega" data-n="${enviados.length}"><label>Pega aquí toda su respuesta<textarea name="texto" rows="5" required maxlength="60000"></textarea></label><button class="bot p">Ver los vídeos</button></form></li></ol>`, `Con ${n}`);
+  } catch (x) { $('#alta').close(); malT(x, 'No se ha podido preparar. Prueba otra vez.'); }
+}
+async function parteIA(b) {
+  const k = b.dataset.x, t = b.textContent;
+  try {
+    if (k === 'texto') await navigator.clipboard.writeText(partes.texto); if (k === 'png') await navigator.clipboard.write([new ClipboardItem({ 'image/png': partes.png })]); if (k === 'comparte') await navigator.share({ files: [partes.jpg] });
+    if (k === 'guarda') { const a = document.createElement('a'); a.href = URL.createObjectURL(partes.jpg); a.download = 'mis-fotos.jpg'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1e4); }
+    b.textContent = { texto: 'Copiadas ✓', png: 'Copiada ✓', comparte: 'Enviada ✓', guarda: 'Guardada ✓' }[k]; setTimeout(() => { b.textContent = t; }, 2500);
+  } catch (x) { if (x.name !== 'AbortError') toast(k === 'texto' ? 'No se ha podido copiar. Prueba otra vez.' : 'No se ha podido. Usa «Guardar imagen» y adjúntala.'); }
 }
 
 // ---------- pantalla ----------
@@ -191,7 +241,7 @@ function vistaCrear() {
 <section><h2>1. Sube tus fotos o vídeos</h2>${l.length > 1 ? `<label>¿Para qué TikTok?<select data-k="cuenta">${l.map((q) => `<option value="${q.id}" ${q.id === ed.cuenta ? 'selected' : ''}>${e(q.corto)} (@${e(q.usuario)})</option>`).join('')}</select></label>` : `<p class="sv">Para ${e(c.corto)}, @${e(c.usuario)}</p>`}
 <div class="mds">${ed.medios.map((m, i) => `<figure><img src="${m.mini}" alt="${m.v ? 'Vídeo' : 'Foto'} ${i + 1}">${m.v ? `<span class="sello">${Math.round(m.dura)} s</span>` : ''}<button type="button" data-e="fuera" data-x="${i}" aria-label="Quitar ${m.v ? 'vídeo' : 'foto'} ${i + 1}">×</button></figure>`).join('')}<label class="bot ${n ? '' : 'p '}subir">${n ? 'Añadir más' : 'Elegir fotos o vídeos'}<input type="file" accept="image/*,video/*" multiple data-sube="medios"></label></div>
 <p class="sv" id="lee-aviso" role="status">Hasta ${MAX_F}, mezclados como quieras. Solo tuyos o con permiso, sin caras de menores.</p></section>
-${n ? `<section class="ia-caja"><h2>2. ¿Quién escribe los textos?</h2><label>¿Qué quieres contar? (opcional)<textarea data-k="idea" rows="2" maxlength="600" placeholder="Por ejemplo: que hacemos cumpleaños con torneo">${e(ed.idea)}</textarea></label><div class="acc"><button type="button" class="bot p" data-e="ia">Que lo haga todo la IA</button><button type="button" class="bot" data-a="datos-ia" data-c="${ed.cuenta}">Datos de mi negocio</button><button type="button" class="bot" data-a="alta-ia">${hayIA() ? 'Cambiar de IA' : 'Elegir IA'}</button></div><p class="sv" id="ia-aviso" role="status">${hayIA() ? `Usas ${IAS[iaDe().ia][0]}: monta tres vídeos con sus textos. ${IAS[iaDe().ia][1].split('. ')[1]}` : 'Elige Claude, ChatGPT o Gemini e inicia sesión una vez. Si prefieres escribirlos tú, sigue abajo: es gratis.'}</p></section>
+${n ? `<section class="ia-caja"><h2>2. ¿Quién escribe los textos?</h2><label>¿Qué quieres contar? (opcional)<textarea data-k="idea" rows="2" maxlength="600" placeholder="Por ejemplo: que hacemos cumpleaños con torneo">${e(ed.idea)}</textarea></label><div class="acc"><button type="button" class="bot p" data-e="ia">Que lo haga Claude</button><button type="button" class="bot" data-a="ia-otra" data-x="chatgpt">Con ChatGPT</button><button type="button" class="bot" data-a="ia-otra" data-x="gemini">Con Gemini</button><button type="button" class="bot" data-a="datos-ia" data-c="${ed.cuenta}">Datos de mi negocio</button></div><p class="sv" id="ia-aviso" role="status">${espera?.t ? avisoIA() : 'Usan los planes que ya pagas. Preparan tres vídeos con sus textos. Si prefieres escribirlos tú, sigue abajo.'}</p></section>
 <section id="paso3"><h2>3. Elige uno o varios vídeos</h2><p class="sv">Toca uno para verlo y retocarlo. Marca varios con «Elegir» para programarlos de una vez.</p><div class="ops" role="group" aria-label="Propuestas">${ed.ops.map((q, i) => `<div class="opc"><button type="button" class="op" data-e="elige" data-x="${i}" aria-pressed="${i === ed.sel}">${q.tal ? `<img src="${ed.medios[0].mini}" alt="">` : `<canvas width="216" height="384" data-mini="${i}"></canvas>`}<b>${q.ia ? '<span class="sello bien">IA</span> ' : ''}${e(nombreOp(q))}</b><span class="sv">${detalle(q)}</span></button><button type="button" class="bot marca" data-e="marca" data-x="${i}" aria-pressed="${!!q.marca}" aria-label="Elegir ${e(nombreOp(q))}">${q.marca ? '✓ Elegido' : 'Elegir'}</button></div>`).join('')}</div><button type="button" class="bot" data-e="otras">Dame otras opciones</button></section>
 <section><h2>4. Retoca y publica</h2><div class="ed-final"><div class="ed-vista">${o.tal ? `<video class="clip" src="${ed.medios[0].url}" controls playsinline></video>` : `<canvas id="lienzo" width="${W}" height="${H}" role="img" aria-label="Vista previa del vídeo"></canvas><div class="acc fila-f"><button type="button" class="bot" data-e="tocar">Ver vídeo</button><input type="range" id="ed-t" min="0" max="1000" value="0" aria-label="Momento del vídeo"></div><p class="sv" id="ed-dura"></p>`}</div>
 <div class="ed-datos"><p class="nota repe" style="margin:0" ${repe() ? '' : 'hidden'}>${repe()}</p>${o.tal ? '' : `<fieldset><legend>Textos y orden</legend><ol class="efs">${tira()}</ol></fieldset>

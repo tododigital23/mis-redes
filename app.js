@@ -49,7 +49,7 @@ async function carga() {
   cargando = false; cuando = Date.now();
   if (antes !== cambios) return carga(); // se cambió algo mientras se leía
   if (!Object.keys(ses).length) return entrada();
-  pinta(); vuelta();
+  pinta(); vuelta(); sigueIA();
 }
 // Todas las cuentas de TikTok llegan juntas. Si falla, se queda lo que ya se veía
 async function leeT() {
@@ -225,7 +225,7 @@ function recoge() {
 }
 async function vuelta() {
   let v; try { v = JSON.parse(sessionStorage.getItem(KV)); } catch { /* nada que recoger */ }
-  if (!v) return; const p = centro(); if (!p) return; sessionStorage.removeItem(KV); if (sessionStorage.getItem(KI)) return vueltaIA(v);
+  if (!v) return; const p = centro(); if (!p) return; sessionStorage.removeItem(KV);
   vista = 'cuentas'; pinta();
   if (v.no || !v.codigo) return toast('No se ha añadido ninguna cuenta: has cancelado en Facebook.');
   caja('<p class="sv" role="status">Leyendo tus páginas…</p>');
@@ -331,9 +331,9 @@ document.addEventListener('click', (ev) => {
   if (a === 'alta-meta') altaInicio();
   if (a === 'alta-tiktok') altaTiktok();
   if (a === 'alta-ia') altaIA();
-  if (a === 'ia-entra') aIA(b);
-  if (a === 'ia-elige') eligeIA(b);
   if (a === 'ia-salir') salirIA(b);
+  if (a === 'ia-otra') otraIA(b.dataset.x);
+  if (a === 'ia-parte') parteIA(b);
   if (a === 'datos-ia') altaDatos(cta(b.dataset.c));
   if (a === 'renombrar') renombra(cta(b.dataset.c));
   if (a === 'crear') { ed ??= nuevoEd(); if (!haciendo) { ed.cuenta = b.dataset.c; propon(); } vista = 'crear'; $('#v').textContent = ''; pinta(); scrollTo(0, 0); }
