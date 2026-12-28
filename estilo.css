@@ -102,3 +102,4 @@ textarea{resize:vertical;font:inherit;font-weight:400}label .sv{font-weight:400}
 .subir{justify-self:start;display:inline-flex;align-items:center;cursor:pointer;position:relative}.subir input{position:absolute;inset:0;opacity:0;cursor:pointer}.subir:focus-within{outline:3px solid var(--accion);outline-offset:2px}
 .redacta{display:grid;gap:12px}.redacta .acc{flex-direction:row;flex-wrap:wrap}.acc.quita{flex-direction:row}
 #alta:has(.negocio){width:min(620px,calc(100vw - 24px))}
+.clip{display:block;width:auto;max-width:100%;height:min(60vh,560px);aspect-ratio:9/16;margin:0 auto;background:#000;border-radius:12px}
