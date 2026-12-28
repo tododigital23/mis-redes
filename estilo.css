@@ -121,3 +121,12 @@ textarea{resize:vertical;font:inherit;font-weight:400}label .sv{font-weight:400}
 summary{cursor:pointer;min-height:44px;display:flex;align-items:center;color:var(--accion)}details .bot{margin-top:10px}
 .sello{border-radius:6px;padding:2px 9px;font-size:13px;font-weight:600;white-space:nowrap;border:1px solid var(--linea);color:var(--suave)}.sello.bien{background:var(--okf);color:var(--ok);border-color:transparent}.sello.floja{background:var(--avf);color:var(--av);border-color:transparent}
 .tasas{display:flex;flex-wrap:wrap;gap:4px 18px;align-items:center;margin-bottom:6px}.tasas b{font-size:18px}.como{margin:4px 0 14px}.como p{margin:0 0 8px;max-width:68ch}
+
+a.bot{display:inline-flex;align-items:center;text-decoration:none;color:inherit}.pasos a.bot{margin-top:6px}a.bot.p{color:var(--sobre)}
+.pasos{margin:8px 0 0;padding-left:20px;display:grid;gap:18px}.pasos form,.tk-elige,.dentro0{display:grid;gap:12px}.tk{display:grid;gap:10px;padding-bottom:16px;border-bottom:1px solid var(--linea)}
+#editor{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:36px;align-items:start}#editor[inert] .ed-vista,#editor[inert] fieldset{opacity:.5}
+.ed-datos{display:grid;gap:22px}.ed-vista{position:sticky;top:24px;display:grid;gap:12px}#lienzo,.hueco{display:block;width:100%;aspect-ratio:9/16;height:auto;border-radius:14px;background:#222}.hueco{display:grid;place-items:center;background:var(--linea)}
+.chips button[aria-pressed=true]{background:var(--accion);border-color:var(--accion);color:var(--sobre)}
+.efs{list-style:none;margin:0;padding:0;display:grid;gap:16px}.ef{display:grid;grid-template-columns:84px minmax(0,1fr);gap:14px;align-items:start;border-top:1px solid var(--linea);padding-top:16px}.ef img{width:84px;aspect-ratio:4/5;object-fit:cover;border-radius:8px}.ef>div{display:grid;gap:10px}
+.fila-f{align-items:center;flex-wrap:nowrap}.fila-f input{min-height:0;padding:0;flex:1;accent-color:var(--accion)}.dos{display:grid;grid-template-columns:minmax(0,1fr) 84px;gap:12px}.dos input[type=color]{padding:4px}.ed-cuando{border:0;padding:0}
+@media (max-width:720px){#editor{grid-template-columns:1fr;gap:20px}.ed-vista{position:static;order:-1;justify-items:center}.ed-vista #lienzo,.ed-vista .hueco,.ed-vista .clip{width:min(210px,58vw);height:auto}.ed-vista .fila-f{width:100%}#editor .chips{flex-wrap:wrap;overflow:visible;width:auto;margin:0;padding:0}nav button{font-size:11.5px}}

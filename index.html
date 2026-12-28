@@ -1,10 +1,10 @@
 <!DOCTYPE html>
 <html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none';script-src 'self';style-src 'self' 'unsafe-inline';img-src 'self' https: data:;media-src https://*.supabase.co;connect-src 'self' https://*.supabase.co;manifest-src 'self';worker-src 'self';base-uri 'none';form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none';script-src 'self';style-src 'self' 'unsafe-inline';img-src 'self' https: data:;media-src blob: https://*.supabase.co;connect-src 'self' https://*.supabase.co;manifest-src 'self';worker-src 'self';base-uri 'none';form-action 'none'">
 <meta name="robots" content="noindex"><meta name="referrer" content="no-referrer">
 <meta name="theme-color" content="#edf1f3" media="(prefers-color-scheme:light)"><meta name="theme-color" content="#0f181d" media="(prefers-color-scheme:dark)">
 <title>Mis redes</title><link rel="manifest" href="manifest.webmanifest"><link rel="icon" href="icono-192.png"><link rel="apple-touch-icon" href="icono-192.png">
-<link rel="stylesheet" href="estilo.css?v=9"></head><body>
+<link rel="stylesheet" href="estilo.css?v=11"></head><body>
 <div class="entrada" id="entrada" hidden><form><h1>Mis redes</h1>
 <p class="sv" id="seguir" hidden>Entra para terminar de añadir la cuenta.</p>
 <label>Correo<input type="email" name="correo" autocomplete="username" required></label>
@@ -14,8 +14,9 @@
 <nav aria-label="Secciones"><strong>Mis redes</strong>
 <button data-v="proximas"><svg viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="15.5" rx="2.5"/><path d="M3.5 10h17M8 2.8V6.500M16 2.800V6.500"/></svg>Próximas</button>
 <button data-v="publicadas"><svg viewBox="0 0 24 24"><rect x="3.500" y="3.500" width="7" height="7" rx="1.500"/><rect x="13.500" y="3.500" width="7" height="7" rx="1.500"/><rect x="3.500" y="13.500" width="7" height="7" rx="1.500"/><rect x="13.500" y="13.500" width="7" height="7" rx="1.500"/></svg>Publicadas</button>
+<button data-v="crear"><svg viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="17" height="17" rx="4"/><path d="M12 8.200v7.600M8.200 12h7.600"/></svg>Crear</button>
 <button data-v="resultados"><svg viewBox="0 0 24 24"><path d="M4 20.5h16M6.5 17v-5M12 17V5M17.5 17V9"/></svg>Resultados</button>
 <button data-v="cuentas"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 20.500c1-4 4-6 8-6s7 2 8 6"/></svg>Cuentas</button><button class="fin" data-a="salir">Cerrar sesión</button></nav>
 <main id="v"></main></div>
 <dialog id="alta" aria-label="Añadir cuenta"></dialog><dialog id="ficha" aria-label="Publicación"></dialog><div id="toast" role="status" popover="manual"></div>
-<script src="config.js?v=9"></script><script src="app.js?v=9"></script></body></html>
+<script src="config.js?v=11"></script><script src="tiktok.js?v=11"></script><script src="app.js?v=11"></script></body></html>
