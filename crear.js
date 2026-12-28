@@ -6,7 +6,7 @@ const ESTILOS = { limpio: 'Limpio', cartel: 'Cartel', revista: 'Revista', marco:
 const MOVER = { acercar: 'Acercar', alejar: 'Alejar', lado: 'De lado', quieto: 'Quieta' }, PASOS = { fundido: 'Fundido', desliza: 'Deslizar', cortina: 'Cortina', corte: 'Corte' }, RITMO = { 2: 'Rápido', 3: 'Normal', 4.5: 'Tranquilo' };
 const VER = { c: 'Centro', a: 'Arriba o izquierda', b: 'Abajo o derecha', todo: 'Entera' }, RIA = { rapido: 2, normal: 3, tranquilo: 4.5 };
 // g = guion (escenas, frase final y texto). Las propuestas de la app comparten guion; cada una de la IA trae el suyo
-const nuevoEd = () => ({ cuenta: '', medios: [], base: { esc: [], cierre: '', texto: '' }, ops: [], sel: 0, vuelta: 0, idea: '', ia: false, sonido: true, cuando: 'ya', dia: clave(Date.now() + 864e5), hora: 16 });
+const nuevoEd = () => ({ cuenta: '', medios: [], base: { esc: [], cierre: '', texto: '' }, ops: [], sel: 0, vuelta: 0, idea: '', ia: false, sonido: true, orden: false, cuando: 'ya', dia: clave(Date.now() + 864e5), hora: 16 });
 let ed = null, op = null, tocando = 0, tVista = 0, haciendo = false, bucle = 0, turno = 0;
 const cuentasT = () => C().filter((c) => c.tt), act = () => ed.ops[ed.sel], hayIA = () => !!datos[centro()?.id]?.ia;
 const usados = (c) => (datos[c]?.publicaciones || []).filter((p) => p.estilo).sort((a, b) => new Date(b.fecha) - new Date(a.fecha)).map((p) => p.estilo);
@@ -22,12 +22,20 @@ function colorDe(m) {
 // Cada propuesta empieza por otra imagen, pero los textos son los mismos: lo que escribes en una sale en todas
 const guion = (esc) => ({ esc, get cierre() { return ed.base.cierre; }, set cierre(v) { ed.base.cierre = v; }, get texto() { return ed.base.texto; }, set texto(v) { ed.base.texto = v; } });
 const gira1 = (n) => { const l = ed.base.esc, k = ed.orden || !l.length ? 0 : n % l.length; return guion([...l.slice(k), ...l.slice(0, k)]); };
+// Las de la IA y las que has marcado no cambian al pedir otras opciones
+const fija = (o) => o.ia || !!o.marca, marcadas = () => ed.ops.filter((o) => o.marca);
+// Al marcar una, sus textos pasan a ser solo suyos y recibe un día libre
+function marca(o) {
+  if (o.marca) { o.marca = null; if (!o.ia) { o.g = o.comun; } return; }
+  const ocupado = new Set([...marcadas().map((q) => q.marca.dia), ...(datos[ed.cuenta]?.publicaciones || []).filter((p) => ['draft', 'approved'].includes(p.estado)).map((p) => clave(new Date(p.fecha)))]); let t = Date.now() + 864e5; while (ocupado.has(clave(t)) || marcadas().some((q) => Math.abs(new Date(q.marca.dia) - new Date(clave(t))) < 1.5 * 864e5)) t += 864e5;
+  if (!o.ia) { o.comun = o.g; o.g = { esc: o.g.esc.map((f) => ({ ...f })), cierre: o.g.cierre, texto: o.g.texto }; } o.marca = { dia: clave(t), hora: ed.hora }; if (ed.cuando === 'ya') ed.cuando = 'fecha';
+}
 function propon() {
   if (!ed) return; const u = usados(ed.cuenta), n = ed.vuelta, l = Object.keys(ESTILOS), v = (x) => (u.indexOf(x) < 0 ? 99 : u.indexOf(x)), orden = [...l].sort((a, b) => v(b) - v(a)); // primero, lo que hace más que no usa
   const colores = [...new Set([...ed.medios.map(colorDe).filter(Boolean), ...PALETA])], gira = (o, i) => Object.keys(o)[(i + n) % Object.keys(o).length], antes = act();
   const mias = [0, 1, 2, 3].map((i) => ({ g: gira1(i + n), estilo: orden[(i + n * 4) % 6], mover: gira(MOVER, i), paso: gira(PASOS, i + (n >> 1)), ritmo: [2, 3, 2, 4.5][(i + n) % 4], color: colores[(i + n * 2) % colores.length] }));
   const m = ed.medios[0], tal = ed.medios.length === 1 && m.v && m.archivo.type === 'video/mp4' && m.archivo.size <= 50 * MB ? [{ g: gira1(0), tal: true, estilo: '' }] : [];
-  ed.ops = [...ed.ops.filter((o) => o.ia), ...mias, ...tal]; ed.sel = antes?.ia ? Math.max(0, ed.ops.indexOf(antes)) : ed.ops.findIndex((o) => !o.ia);
+  ed.ops = [...ed.ops.filter(fija), ...mias, ...tal]; ed.sel = antes && fija(antes) ? Math.max(0, ed.ops.indexOf(antes)) : ed.ops.findIndex((o) => !fija(o));
 }
 const nombreOp = (o) => o.nombre || (o.tal ? 'Tal cual' : ESTILOS[o.estilo]), detalle = (o) => (o.tal ? 'Tu vídeo sin cambios' : `${o.ia ? `${ESTILOS[o.estilo]}, ` : ''}${RITMO[o.ritmo].toLowerCase()}`);
 
@@ -93,7 +101,7 @@ function dibuja(x, t, o, mini) {
 const lienzoDe = (i, wi, hi, max) => { const k = Math.min(1, max / Math.max(wi, hi)), c = document.createElement('canvas'); c.width = Math.max(1, Math.round(wi * k)); c.height = Math.max(1, Math.round(hi * k)); const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.imageSmoothingQuality = 'high'; x.drawImage(i, 0, 0, c.width, c.height); return c; };
 const salta = (v, t) => new Promise((ok) => { if (Math.abs(v.currentTime - t) < .002 && v.readyState > 1 && !v.seeking) return ok(); const fin = () => { clearTimeout(z); v.removeEventListener('seeked', fin); ok(); }, z = setTimeout(fin, 3000); v.addEventListener('seeked', fin); v.currentTime = t; });
 async function leeMedio(a) {
-  if (!a.type.startsWith('video/')) { const i = await createImageBitmap(a), o = { img: lienzoDe(i, i.width, i.height, 2160), fondo: lienzoDe(i, i.width, i.height, 24), mini: lienzoDe(i, i.width, i.height, 200).toDataURL('image/jpeg', .8) }; i.close(); return o; }
+  if (!a.type.startsWith('video/')) { const i = await createImageBitmap(a), o = { archivo: a, img: lienzoDe(i, i.width, i.height, 2160), fondo: lienzoDe(i, i.width, i.height, 24), mini: lienzoDe(i, i.width, i.height, 200).toDataURL('image/jpeg', .8) }; i.close(); return o; }
   if (a.size > 200 * MB) throw new Error('grande');
   const v = document.createElement('video'), url = URL.createObjectURL(a); v.muted = true; v.playsInline = true; v.preload = 'auto'; v.src = url;
   try {
@@ -104,7 +112,7 @@ async function leeMedio(a) {
   } catch (x) { URL.revokeObjectURL(url); throw x; }
 }
 const escenaDe = (m, solo) => ({ m, texto: '', ver: m.v && m.v.videoWidth > m.v.videoHeight ? 'todo' : 'c', ini: 0, dura: m.v ? Math.min(m.dura, solo ? 15 : 5) : 0 });
-const guiones = () => [ed.base, ...ed.ops.filter((o) => o.ia).map((o) => o.g)];
+const guiones = () => [ed.base, ...ed.ops.filter(fija).map((o) => o.g)];
 
 // ---------- hacer el MP4 ----------
 const carga1 = (src) => new Promise((ok, mal) => { const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = () => mal(new Error('mp4')); document.head.append(s); });
@@ -142,6 +150,19 @@ async function haceVideo(o, aviso) {
 }
 async function talCual() { const m = ed.medios[0]; await salta(m.v, Math.min(1, m.dura / 2)); return { video: m.archivo, portada: await new Promise((r) => lienzoDe(m.v, m.v.videoWidth, m.v.videoHeight, 1920).toBlob(r, 'image/jpeg', .86)) }; }
 
+// ---------- no perder las fotos al salir a iniciar sesión ----------
+const caja0 = (modo, f) => new Promise((ok, mal) => { const a = indexedDB.open('mis-redes-crear', 1); a.onupgradeneeded = () => a.result.createObjectStore('ed'); a.onerror = () => mal(a.error); a.onsuccess = () => { const t = a.result.transaction('ed', modo), q = f(t.objectStore('ed')); t.oncomplete = () => { a.result.close(); ok(q.result); }; t.onerror = () => mal(t.error); }; });
+async function guardaEd() {
+  if (!ed?.medios.length) return; const g = act().g;
+  try { await caja0('readwrite', (s) => s.put({ cuando: Date.now(), cuenta: ed.cuenta, idea: ed.idea, archivos: ed.medios.map((m) => m.archivo), textos: ed.base.esc.map((f) => f.texto), cierre: g.cierre, texto: g.texto }, 1)); } catch { /* sin sitio: se vuelven a elegir */ }
+}
+async function traeEd() {
+  let d; try { d = await caja0('readonly', (s) => s.get(1)); if (d) await caja0('readwrite', (s) => s.delete(1)); } catch { return; } if (!d || Date.now() - d.cuando > 36e5) return;
+  ed = Object.assign(nuevoEd(), { cuenta: d.cuenta, idea: d.idea }); ed.base.cierre = d.cierre; ed.base.texto = d.texto;
+  for (const [i, a] of d.archivos.entries()) try { const m = await leeMedio(a); ed.medios.push(m); ed.base.esc.push({ ...escenaDe(m, d.archivos.length === 1), texto: d.textos[i] || '' }); } catch { /* ese ya no se puede abrir */ }
+  propon();
+}
+
 // ---------- la IA ----------
 async function pideIA() {
   if (haciendo) return; const c = cta(ed.cuenta); if (!ed.medios.length) return toast('Primero añade fotos o vídeos.'); if (!hayIA()) return altaIA(); if (!c.datos && !ed.idea.trim()) { toast(NOT.sin_datos); return altaDatos(c); }
@@ -150,14 +171,17 @@ async function pideIA() {
     const b64 = (k) => lienzoDe(k, k.width, k.height, 640).toDataURL('image/jpeg', .75).split(',')[1], n = ed.medios.length;
     const r = (await pide(c, '', { accion: 'ia', idea: ed.idea.trim(), medios: ed.medios.map((m) => (m.v ? { tipo: 'video', dura: m.dura, img: [m.cuadros[0], m.cuadros[m.cuadros.length >> 1]].map(b64) } : { tipo: 'foto', img: [b64(m.img)] })) })).propuestas;
     const nuevas = r.map((p) => ({ ia: true, nombre: p.nombre, estilo: p.estilo, mover: p.mover, paso: p.paso, ritmo: RIA[p.ritmo], color: p.color, g: { esc: p.escenas.map((x) => ({ ...escenaDe(ed.medios[x.medio], n === 1), texto: x.texto })), cierre: p.cierre, texto: p.publicacion } }));
-    ed.ops = [...nuevas, ...ed.ops.filter((o) => !o.ia)]; ed.sel = 0; tVista = 0; haciendo = false; repinta(); $('#paso3').scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion:reduce)').matches ? 'auto' : 'smooth' }); toast('Listo: tres vídeos para elegir. Revisa los datos antes de publicar.');
-  } catch (x) { di(''); if (x.message === 'ia_falta') { datos[centro().id].ia = false; altaIA(); } else malT(x, 'No se ha podido usar la IA. Prueba otra vez.'); } finally { haciendo = false; const q = $('#editor'); if (q) q.inert = false; }
+    ed.ops = [...nuevas, ...ed.ops.filter((o) => !o.ia || o.marca)]; ed.sel = 0; tVista = 0; haciendo = false; repinta(); $('#paso3').scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion:reduce)').matches ? 'auto' : 'smooth' }); toast('Listo: tres vídeos para elegir. Revisa los datos antes de publicar.');
+  } catch (x) { di(''); if (['ia_falta', 'ia_clave'].includes(x.message)) { datos[centro().id].ia = null; altaIA(); } else malT(x, 'No se ha podido usar la IA. Prueba otra vez.'); } finally { haciendo = false; const q = $('#editor'); if (q) q.inert = false; }
 }
 
 // ---------- pantalla ----------
 const chips = (k, o, v) => `<div class="filtro chips" role="group">${Object.entries(o).map(([x, t]) => `<button type="button" data-e="${k}" data-x="${x}" aria-pressed="${String(v) === x}">${t}</button>`).join('')}</div>`;
 const tira = () => act().g.esc.map((f, i, l) => { const q = f.m.v ? 'vídeo' : 'foto'; return `<li class="ef"><img src="${f.m.mini}" alt=""><div><label><span class="sv">Texto sobre ${f.m.v ? 'el vídeo' : 'la foto'} ${i + 1} (opcional)</span><textarea rows="2" maxlength="90" data-t1="${i}">${e(f.texto)}</textarea></label>${f.m.v ? `<div class="dos2"><label><span class="sv">Empieza en (s)</span><input type="number" min="0" max="${Math.floor(f.m.dura)}" step="0.5" value="${f.ini}" data-ini="${i}"></label><label><span class="sv">Dura (s)</span><input type="number" min="1" max="60" step="0.5" value="${+trozo(f).toFixed(1)}" data-dura="${i}"></label></div>` : ''}<label><span class="sv">Parte que se ve</span><select data-ver="${i}">${Object.entries(VER).map(([k, t]) => `<option value="${k}" ${f.ver === k ? 'selected' : ''}>${t}</option>`).join('')}</select></label><div class="acc fila-f"><button type="button" class="bot" data-e="sube" data-x="${i}" ${i ? '' : 'disabled'} aria-label="Poner antes ${q} ${i + 1}">↑</button><button type="button" class="bot" data-e="baja" data-x="${i}" ${i < l.length - 1 ? '' : 'disabled'} aria-label="Poner después ${q} ${i + 1}">↓</button></div></div></li>`; }).join('');
 const repe = () => (act()?.estilo && usados(ed.cuenta)[0] === act().estilo ? 'El último vídeo de esta cuenta ya usa este estilo. Elige otro para no repetir.' : '');
+const horasEd = (h) => Array.from({ length: 24 }, (_, i) => `<option value="${i}" ${i === h ? 'selected' : ''}>${String(i).padStart(2, '0')}:00</option>`).join('');
+const botonEd = () => { const n = marcadas().length; return n > 1 ? (ed.cuando === 'borrador' ? `Guardar ${n} borradores` : `Programar ${n} vídeos`) : BOTON[ed.cuando]; };
+const cuandoHtml = () => { const l = marcadas(); return `<fieldset><legend>¿Cuándo sale?</legend>${chips('cuando', l.length ? { fecha: 'Programar', borrador: 'Guardar borrador' } : { ya: 'Ahora', fecha: 'Otro día', borrador: 'Guardar borrador' }, ed.cuando)}${l.length ? `<ul class="mars">${l.map((o) => { const i = ed.ops.indexOf(o); return `<li><b>${e(nombreOp(o))}</b><label>Día<input type="date" data-md="${i}" min="${clave(Date.now())}" value="${o.marca.dia}"></label><label>Hora de España<select data-mh="${i}">${horasEd(o.marca.hora)}</select></label></li>`; }).join('')}</ul>` : `<div class="cuando ed-cuando" ${ed.cuando === 'ya' ? 'hidden' : ''}><label>Día<input type="date" data-k="dia" min="${clave(Date.now())}" value="${ed.dia}"></label><label>Hora de España<select data-k="hora">${horasEd(ed.hora)}</select></label></div>`}</fieldset>`; };
 const BOTON = { ya: 'Publicar en TikTok', fecha: 'Programar', borrador: 'Guardar borrador' };
 function vistaCrear() {
   const l = cuentasT(); if (!l.length) return cab('Crear vídeo', '') + (centro() ? '<p class="vacio">Primero añade tu TikTok.</p><button class="bot p" data-a="alta-tiktok">Añadir TikTok</button>' : '<p class="vacio">Aquí harás vídeos para TikTok. Ahora no se puede leer tu cuenta: pulsa Actualizar en Cuentas.</p>');
@@ -167,16 +191,16 @@ function vistaCrear() {
 <section><h2>1. Sube tus fotos o vídeos</h2>${l.length > 1 ? `<label>¿Para qué TikTok?<select data-k="cuenta">${l.map((q) => `<option value="${q.id}" ${q.id === ed.cuenta ? 'selected' : ''}>${e(q.corto)} (@${e(q.usuario)})</option>`).join('')}</select></label>` : `<p class="sv">Para ${e(c.corto)}, @${e(c.usuario)}</p>`}
 <div class="mds">${ed.medios.map((m, i) => `<figure><img src="${m.mini}" alt="${m.v ? 'Vídeo' : 'Foto'} ${i + 1}">${m.v ? `<span class="sello">${Math.round(m.dura)} s</span>` : ''}<button type="button" data-e="fuera" data-x="${i}" aria-label="Quitar ${m.v ? 'vídeo' : 'foto'} ${i + 1}">×</button></figure>`).join('')}<label class="bot ${n ? '' : 'p '}subir">${n ? 'Añadir más' : 'Elegir fotos o vídeos'}<input type="file" accept="image/*,video/*" multiple data-sube="medios"></label></div>
 <p class="sv" id="lee-aviso" role="status">Hasta ${MAX_F}, mezclados como quieras. Solo tuyos o con permiso, sin caras de menores.</p></section>
-${n ? `<section class="ia-caja"><h2>2. ¿Quién escribe los textos?</h2><label>¿Qué quieres contar? (opcional)<textarea data-k="idea" rows="2" maxlength="600" placeholder="Por ejemplo: que hacemos cumpleaños con torneo">${e(ed.idea)}</textarea></label><div class="acc"><button type="button" class="bot p" data-e="ia">Que lo haga todo la IA</button><button type="button" class="bot" data-a="datos-ia" data-c="${ed.cuenta}">Datos de mi negocio</button></div><p class="sv" id="ia-aviso" role="status">${hayIA() ? 'Elige las imágenes, escribe los textos y monta tres vídeos. Cada uso cuesta entre 5 y 15 céntimos de dólar.' : 'La IA necesita conectarse una vez. Si prefieres escribirlos tú, sigue abajo: es gratis.'}</p></section>
-<section id="paso3"><h2>3. Elige una propuesta</h2><div class="ops" role="group" aria-label="Propuestas">${ed.ops.map((q, i) => `<button type="button" class="op" data-e="elige" data-x="${i}" aria-pressed="${i === ed.sel}">${q.tal ? `<img src="${ed.medios[0].mini}" alt="">` : `<canvas width="216" height="384" data-mini="${i}"></canvas>`}<b>${q.ia ? '<span class="sello bien">IA</span> ' : ''}${e(nombreOp(q))}</b><span class="sv">${detalle(q)}</span></button>`).join('')}</div><button type="button" class="bot" data-e="otras">Dame otras opciones</button></section>
+${n ? `<section class="ia-caja"><h2>2. ¿Quién escribe los textos?</h2><label>¿Qué quieres contar? (opcional)<textarea data-k="idea" rows="2" maxlength="600" placeholder="Por ejemplo: que hacemos cumpleaños con torneo">${e(ed.idea)}</textarea></label><div class="acc"><button type="button" class="bot p" data-e="ia">Que lo haga todo la IA</button><button type="button" class="bot" data-a="datos-ia" data-c="${ed.cuenta}">Datos de mi negocio</button><button type="button" class="bot" data-a="alta-ia">${hayIA() ? 'Cambiar de IA' : 'Elegir IA'}</button></div><p class="sv" id="ia-aviso" role="status">${hayIA() ? `Usas ${IAS[iaDe().ia][0]}: monta tres vídeos con sus textos. ${IAS[iaDe().ia][1].split('. ')[1]}` : 'Elige Claude, ChatGPT o Gemini e inicia sesión una vez. Si prefieres escribirlos tú, sigue abajo: es gratis.'}</p></section>
+<section id="paso3"><h2>3. Elige uno o varios vídeos</h2><p class="sv">Toca uno para verlo y retocarlo. Marca varios con «Elegir» para programarlos de una vez.</p><div class="ops" role="group" aria-label="Propuestas">${ed.ops.map((q, i) => `<div class="opc"><button type="button" class="op" data-e="elige" data-x="${i}" aria-pressed="${i === ed.sel}">${q.tal ? `<img src="${ed.medios[0].mini}" alt="">` : `<canvas width="216" height="384" data-mini="${i}"></canvas>`}<b>${q.ia ? '<span class="sello bien">IA</span> ' : ''}${e(nombreOp(q))}</b><span class="sv">${detalle(q)}</span></button><button type="button" class="bot marca" data-e="marca" data-x="${i}" aria-pressed="${!!q.marca}" aria-label="Elegir ${e(nombreOp(q))}">${q.marca ? '✓ Elegido' : 'Elegir'}</button></div>`).join('')}</div><button type="button" class="bot" data-e="otras">Dame otras opciones</button></section>
 <section><h2>4. Retoca y publica</h2><div class="ed-final"><div class="ed-vista">${o.tal ? `<video class="clip" src="${ed.medios[0].url}" controls playsinline></video>` : `<canvas id="lienzo" width="${W}" height="${H}" role="img" aria-label="Vista previa del vídeo"></canvas><div class="acc fila-f"><button type="button" class="bot" data-e="tocar">Ver vídeo</button><input type="range" id="ed-t" min="0" max="1000" value="0" aria-label="Momento del vídeo"></div><p class="sv" id="ed-dura"></p>`}</div>
 <div class="ed-datos"><p class="nota repe" style="margin:0" ${repe() ? '' : 'hidden'}>${repe()}</p>${o.tal ? '' : `<fieldset><legend>Textos y orden</legend><ol class="efs">${tira()}</ol></fieldset>
 <label>Frase final (opcional)<input data-k="cierre" maxlength="90" value="${e(g.cierre)}" placeholder="Por ejemplo: Escríbenos y te contamos"></label>${g.esc.some((f) => f.m.v) ? `<label class="pag"><input type="checkbox" data-k="sonido" ${ed.sonido ? 'checked' : ''}><span>Dejar el sonido de los vídeos<br><span class="sv">La música también tiene que ser tuya. Aquí se ve sin sonido; en el resultado sí se oye.</span></span></label>` : ''}
 <details class="ajustes"><summary>Cambiar estilo, color y movimiento</summary><fieldset><legend>Estilo</legend>${chips('estilo', ESTILOS, o.estilo)}</fieldset><fieldset><legend>Movimiento de las fotos</legend>${chips('mover', MOVER, o.mover)}</fieldset><fieldset><legend>Cambio entre escenas</legend>${chips('paso', PASOS, o.paso)}</fieldset><fieldset><legend>Ritmo</legend>${chips('ritmo', RITMO, o.ritmo)}</fieldset><label>Color<input type="color" data-k="color" value="${o.color}"></label></details>`}
 <label>Texto de la publicación<textarea data-k="texto" rows="6" maxlength="2200" placeholder="Lo que se lee debajo del vídeo, con sus hashtags">${e(g.texto)}</textarea></label>${o.ia ? '<p class="sv">Lo ha escrito la IA. Comprueba precios, horarios y contacto antes de publicar.</p>' : ''}
 <label class="pag"><input type="checkbox" data-k="ia" ${ed.ia ? 'checked' : ''}><span>Lleva imágenes hechas con IA<br><span class="sv">Solo si las propias fotos o vídeos están creados con IA. TikTok lo indicará.</span></span></label>
-<fieldset><legend>¿Cuándo sale?</legend>${chips('cuando', { ya: 'Ahora', fecha: 'Otro día', borrador: 'Guardar borrador' }, ed.cuando)}<div class="cuando ed-cuando" ${ed.cuando === 'ya' ? 'hidden' : ''}><label>Día<input type="date" data-k="dia" min="${clave(Date.now())}" value="${ed.dia}"></label><label>Hora de España<select data-k="hora">${Array.from({ length: 24 }, (_, i) => `<option value="${i}" ${i === ed.hora ? 'selected' : ''}>${String(i).padStart(2, '0')}:00</option>`).join('')}</select></label></div></fieldset>
-<button class="bot p" id="ed-ya">${BOTON[ed.cuando]}</button><p class="sv" id="ed-aviso" role="status"></p></div></div></section>` : ''}</form>`;
+${cuandoHtml()}
+<button class="bot p" id="ed-ya">${botonEd()}</button><p class="sv" id="ed-aviso" role="status"></p></div></div></section>` : ''}</form>`;
 }
 // Miniaturas en movimiento, solo las que se ven en pantalla
 function minis(t = 2500, todas = false) {
@@ -202,30 +226,40 @@ const irA = (i) => { const T = tiempos(act()); tVista = T.slice(0, i).reduce((a,
 const suelta = () => { ed?.medios.forEach((m) => m.url && URL.revokeObjectURL(m.url)); };
 
 async function crea() {
-  if (haciendo || !ed?.medios.length) return toast('Añade alguna foto o vídeo.'); const o = act(), c = cta(ed.cuenta), texto = o.g.texto.trim();
-  if (!texto) { $('[data-k=texto]').focus(); return toast('Escribe el texto de la publicación.'); } if (!o.tal && total(o) > 60) return toast('El vídeo pasa de un minuto. Acorta los trozos o quita fotos.');
-  const fecha = ed.cuando === 'ya' ? null : ed.dia ? deMadrid(ed.dia, ed.hora) : null; if (ed.cuando !== 'ya' && !fecha) return toast('Elige otro día u otra hora.'); if (fecha && new Date(fecha) <= Date.now()) return toast(NO.hora_pasada);
-  const di = (t) => { const x = $('#ed-aviso'); if (x) x.textContent = t; }, cuando = ed.cuando, ia = ed.ia; let bloqueo = null; haciendo = true; para(); $('#editor').inert = true;
+  if (haciendo || !ed?.medios.length) return toast('Añade alguna foto o vídeo.'); const c = cta(ed.cuenta), cuando = ed.cuando, ia = ed.ia, varios = marcadas().length > 0, l = varios ? marcadas() : [act()], n = l.length;
+  const mal = (o, t, foco) => { ed.sel = ed.ops.indexOf(o); repinta(); if (foco) $('[data-k=texto]').focus(); toast(t); }, de = (o) => (n > 1 ? ` de «${nombreOp(o)}»` : ''), textos = new Map(), fechas = new Map();
+  for (const o of l) {
+    const t = o.g.texto.trim(); if (!t) return mal(o, `Escribe el texto de la publicación${de(o)}.`, true); if (textos.has(t)) return mal(o, `El texto${de(o)} es igual al de otro. Cámbialo para no repetir.`, true); textos.set(t, o);
+    if (!o.tal && total(o) > 60) return mal(o, `El vídeo${de(o)} pasa de un minuto. Acorta los trozos o quita fotos.`);
+    const q = varios ? o.marca : ed, f = cuando === 'ya' ? null : q.dia ? deMadrid(q.dia, q.hora) : null; if (cuando !== 'ya' && !f) return toast('Elige otro día u otra hora.'); if (f && new Date(f) <= Date.now()) return toast(NO.hora_pasada);
+    if (f && [...fechas.values()].some((y) => +new Date(y) === +new Date(f))) return toast('Dos vídeos salen el mismo día a la misma hora. Cambia uno.'); fechas.set(o, f);
+  }
+  const di = (t) => { const x = $('#ed-aviso'); if (x) x.textContent = t; }; let bloqueo = null, hechos = 0, mudo = false; haciendo = true; para(); $('#editor').inert = true;
   try {
-    di('Haciendo el vídeo… No cierres la app.'); bloqueo = await navigator.wakeLock?.request('screen').catch(() => null);
-    const r = o.tal ? await talCual() : await haceVideo(o, (p) => di(`Haciendo el vídeo… ${Math.round(p * 100)} %. No cierres la app.`));
-    if (r.video.size > 50 * MB) throw new Error('grande'); di('Subiendo el vídeo…'); const s = await pide(c, '', { accion: 'subida' });
-    await Promise.all([[s.video, r.video, 'video/mp4'], [s.portada, r.portada, 'image/jpeg']].map(async ([u, body, tipo]) => { const q = await fetch(u, { method: 'PUT', headers: { 'Content-Type': tipo }, body }); if (!q.ok) throw new Error('subida'); }));
-    di('Guardando…'); await pide(c, '', { accion: 'crear', archivo: s.archivo, texto, con_ia: ia, fecha, aprobar: cuando !== 'borrador', estilo: o.estilo });
+    bloqueo = await navigator.wakeLock?.request('screen').catch(() => null);
+    for (const o of l) {
+      const van = n > 1 ? ` ${hechos + 1} de ${n}` : ''; di(`Haciendo el vídeo${van}… No cierres la app.`);
+      const r = o.tal ? await talCual() : await haceVideo(o, (p) => di(`Haciendo el vídeo${van}… ${Math.round(p * 100)} %. No cierres la app.`));
+      if (r.video.size > 50 * MB) throw new Error('grande'); di(`Subiendo el vídeo${van}…`); const s = await pide(c, '', { accion: 'subida' });
+      await Promise.all([[s.video, r.video, 'video/mp4'], [s.portada, r.portada, 'image/jpeg']].map(async ([u, body, tipo]) => { const q = await fetch(u, { method: 'PUT', headers: { 'Content-Type': tipo }, body }); if (!q.ok) throw new Error('subida'); }));
+      di('Guardando…'); await pide(c, '', { accion: 'crear', archivo: s.archivo, texto: o.g.texto.trim(), con_ia: ia, fecha: fechas.get(o), aprobar: cuando !== 'borrador', estilo: o.estilo }); hechos++; o.hecho = true; mudo ||= r.mudo;
+    }
     suelta(); ed = null; tVista = 0; haciendo = false; cambios++; vista = 'proximas'; filtro = c.id; scrollTo(0, 0); await carga();
-    toast((cuando === 'ya' ? `Enviado a ${c.corto}. TikTok tarda unos minutos en enseñarlo.` : cuando === 'fecha' ? 'Programado. Saldrá solo a su hora.' : 'Borrador guardado. No sale hasta que lo apruebes.') + (r.mudo ? ' Va sin sonido: no se ha podido leer el del vídeo.' : ''));
+    toast((n > 1 ? (cuando === 'borrador' ? `${n} borradores guardados. No salen hasta que los apruebes.` : `${n} vídeos programados. Salen solos, cada uno en su día.`) : cuando === 'ya' ? `Enviado a ${c.corto}. TikTok tarda unos minutos en enseñarlo.` : cuando === 'fecha' ? 'Programado. Saldrá solo a su hora.' : 'Borrador guardado. No sale hasta que lo apruebes.') + (mudo ? ' Va sin sonido: no se ha podido leer el del vídeo.' : ''));
   } catch (x) {
-    di(''); toast({ navegador: 'Este navegador no puede hacer vídeos. Usa Chrome, Edge o Safari al día.', grande: 'El vídeo pasa de 50 MB. Acórtalo un poco.', subida: 'No se ha podido subir el vídeo. No se ha publicado nada. Prueba otra vez.' }[x.message] || NOT[x.message] || NO[x.message] || 'No sé si se ha guardado. Mira en Próximas antes de repetir.');
+    haciendo = false; di(''); if (hechos) { ed.ops = ed.ops.filter((o) => !o.hecho); ed.sel = Math.max(0, ed.ops.findIndex((o) => o.marca)); cambios++; repinta(); } // los que ya están guardados no se repiten
+    toast((hechos ? `${hechos} de ${n} ya están en Próximas. El siguiente ha fallado: ` : '') + ({ navegador: 'Este navegador no puede hacer vídeos. Usa Chrome, Edge o Safari al día.', grande: 'El vídeo pasa de 50 MB. Acórtalo un poco.', subida: 'No se ha podido subir el vídeo. Prueba otra vez.' }[x.message] || NOT[x.message] || NO[x.message] || 'No sé si se ha guardado. Mira en Próximas antes de repetir.'));
   } finally { haciendo = false; bloqueo?.release?.().catch(() => {}); const q = $('#editor'); if (q) q.inert = false; }
 }
 document.addEventListener('submit', (ev) => { if (ev.target.id === 'editor') { ev.preventDefault(); crea(); } });
 document.addEventListener('click', (ev) => {
   const b = ev.target.closest?.('#editor [data-e]'); if (!b || haciendo) return; const k = b.dataset.e, x = b.dataset.x, i = +x, o = act(), l = o?.g.esc;
   if (k === 'tocar') return toca(); if (k === 'ia') return pideIA();
-  if (k === 'elige') { ed.sel = i; tVista = 0; return repinta(); } if (k === 'otras') { ed.vuelta++; ed.sel = ed.ops.findIndex((q) => !q.ia); propon(); tVista = 0; return repinta(); }
-  if (k === 'fuera') { para(); const m = ed.medios.splice(i, 1)[0]; if (m.url) URL.revokeObjectURL(m.url); for (const g of guiones()) g.esc = g.esc.filter((f) => f.m !== m); ed.ops = ed.ops.filter((q) => !q.ia || q.g.esc.length); ed.sel = Math.min(ed.sel, ed.ops.length - 1); tVista = 0; propon(); return repinta(); }
-  if (k === 'sube' || k === 'baja') { const j = k === 'sube' ? i - 1 : i + 1; [l[i], l[j]] = [l[j], l[i]]; if (!o.ia) { ed.base.esc = [...l]; ed.orden = true; } return repinta(); }
-  if (k === 'cuando') { ed.cuando = x; $('.ed-cuando').hidden = x === 'ya'; $('#ed-ya').textContent = BOTON[x]; } else { o[k] = k === 'ritmo' ? +x : x; const r = $('.repe'); r.textContent = repe(); r.hidden = !repe(); const m = document.querySelectorAll('.op')[ed.sel]; m.querySelector('.sv').textContent = detalle(o); if (!o.nombre) m.querySelector('b').textContent = nombreOp(o); minis(1200, true); muestra(); }
+  if (k === 'marca') { marca(ed.ops[i]); ed.sel = i; tVista = 0; return repinta(); }
+  if (k === 'elige') { ed.sel = i; tVista = 0; return repinta(); } if (k === 'otras') { ed.vuelta++; ed.sel = ed.ops.findIndex((q) => !fija(q)); propon(); tVista = 0; return repinta(); }
+  if (k === 'fuera') { para(); const m = ed.medios.splice(i, 1)[0]; if (m.url) URL.revokeObjectURL(m.url); for (const g of guiones()) g.esc = g.esc.filter((f) => f.m !== m); ed.ops = ed.ops.filter((q) => !fija(q) || q.g.esc.length); ed.sel = Math.min(ed.sel, ed.ops.length - 1); tVista = 0; propon(); return repinta(); }
+  if (k === 'sube' || k === 'baja') { const j = k === 'sube' ? i - 1 : i + 1; [l[i], l[j]] = [l[j], l[i]]; if (!fija(o)) { ed.base.esc = [...l]; ed.orden = true; } return repinta(); }
+  if (k === 'cuando') { ed.cuando = x; if ($('.ed-cuando')) $('.ed-cuando').hidden = x === 'ya'; $('#ed-ya').textContent = botonEd(); } else { o[k] = k === 'ritmo' ? +x : x; const r = $('.repe'); r.textContent = repe(); r.hidden = !repe(); const m = document.querySelectorAll('.op')[ed.sel]; m.querySelector('.sv').textContent = detalle(o); if (!o.nombre) m.querySelector('b').textContent = nombreOp(o); minis(1200, true); muestra(); }
   b.parentElement.querySelectorAll('button').forEach((y) => y.setAttribute('aria-pressed', y === b));
 });
 document.addEventListener('input', (ev) => {
@@ -234,9 +268,10 @@ document.addEventListener('input', (ev) => {
   if (d.t1) { o.g.esc[d.t1].texto = t.value; para(); irA(+d.t1); return muestra(); }
   if (d.ver) { o.g.esc[d.ver].ver = t.value; para(); irA(+d.ver); return muestra(); }
   if (d.ini || d.dura) { const f = o.g.esc[d.ini || d.dura], v = parseFloat(t.value); if (!Number.isFinite(v)) return; if (d.ini) f.ini = Math.min(Math.max(0, v), f.m.dura - .5); else f.dura = Math.max(1, v); para(); irA(+(d.ini || d.dura)); return muestra(); }
+  if (d.md) { ed.ops[d.md].marca.dia = t.value; return; } if (d.mh) { ed.ops[d.mh].marca.hora = +t.value; return; }
   const k = d.k; if (!k) return; const v = t.type === 'checkbox' ? t.checked : k === 'hora' ? +t.value : t.value;
   if (k === 'texto' || k === 'cierre') o.g[k] = v; else if (k === 'color') o.color = v; else ed[k] = v;
-  if (k === 'cuenta') { ed.ops = ed.ops.filter((q) => !q.ia); ed.sel = 0; propon(); return repinta(); } if (k === 'cierre') { para(); irA(o.g.esc.length); } if (['cierre', 'color', 'sonido'].includes(k)) muestra();
+  if (k === 'cuenta') { ed.ops = ed.ops.filter((q) => !fija(q)); ed.sel = 0; propon(); return repinta(); } if (k === 'cierre') { para(); irA(o.g.esc.length); } if (['cierre', 'color', 'sonido'].includes(k)) muestra();
 });
 document.addEventListener('change', async (ev) => {
   const t = ev.target; if (t.dataset?.sube !== 'medios' || haciendo) return; const l = [...t.files]; t.value = ''; if (!l.length) return; const yo = ed, hueco = MAX_F - ed.medios.length; let mal = l.length > hueco ? `Como máximo ${MAX_F}.` : ''; haciendo = true; para(); $('#editor').inert = true;

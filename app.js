@@ -54,7 +54,7 @@ async function carga() {
 // Todas las cuentas de TikTok llegan juntas. Si falla, se queda lo que ya se veía
 async function leeT() {
   const p = centro(); if (!p) return; const d = datos[p.id], antes = d.tiktok;
-  try { const r = await pide(p, '', undefined, 'tiktok'), l = r.cuentas; d.sinT = false; d.ia = !!r.ia; d.tiktok = l.map(({ id, nombre, usuario, datos: x }) => ({ id, nombre, usuario, datos: x })); for (const c of l) datos[`tt-${c.id}`] = { publicaciones: c.publicaciones, avisos: c.avisos, mas: {}, fallo: '' }; } catch (x) {
+  try { const r = await pide(p, '', undefined, 'tiktok'), l = r.cuentas; d.sinT = false; d.ia = r.ia || null; d.tiktok = l.map(({ id, nombre, usuario, datos: x }) => ({ id, nombre, usuario, datos: x })); for (const c of l) datos[`tt-${c.id}`] = { publicaciones: c.publicaciones, avisos: c.avisos, mas: {}, fallo: '' }; } catch (x) {
     if (antes) for (const c of antes) Object.assign(datos[`tt-${c.id}`], { fallo: FALLO[x.message] || 'no hay conexión. Revisa internet y pulsa Actualizar.' }); else d.sinT = true; }
 }
 async function mas(b) {
@@ -179,7 +179,7 @@ const V = {
       + (m ? '<button class="bot mas" data-a="mas">Ver más antiguas</button>' : '');
   },
   cuentas() {
-    return cab('Cuentas', `<div class="acc"><button class="bot" data-a="actualizar">Actualizar</button>${centro() ? '<button class="bot p" data-a="alta">Añadir cuenta</button>' : ''}</div>`) + avisos() + C().map((c) => {
+    return cab('Cuentas', `<div class="acc"><button class="bot" data-a="actualizar">Actualizar</button>${centro() ? '<button class="bot p" data-a="alta">Añadir cuenta</button>' : ''}</div>`) + avisos() + filaIA() + C().map((c) => {
       if (c.tt) return filaCuenta(c);
       const d = datos[c.id] || {}, n = (d.publicaciones || []).filter((p) => p.estado === 'approved').length, foto = web(d.cuenta?.foto), [perm, pronto] = permiso(d), mal = d.fallo || d.avisos?.length || pronto;
       return `<article class="cuenta"><div class="ini" style="background:${c.color}">${foto ? `<img src="${foto}" alt="">` : e(c.ini)}</div><div><h2>${e(d.cuenta?.nombre || c.nombre)}</h2><p class="sv">${d.cuenta?.ig ? `@${e(d.cuenta.ig)}. ` : ''}${n ? `${n} ${n === 1 ? 'aprobada' : 'aprobadas'}.` : c.proy && d.negocio && !d.negocio.ficha ? 'Faltan los datos del negocio.' : 'Nada aprobado.'}</p>${perm ? `<p class="sv">${perm}</p>` : ''}</div><span class="estado ${mal ? 'draft' : 'approved'}">${mal ? 'Revisar' : 'Conectada'}</span><div class="acc quita"><button class="bot" data-a="comprobar" data-c="${c.id}">Comprobar</button>${c.proy ? `${d.negocio ? `<button class="bot ${d.negocio.ficha ? '' : 'p'}" data-a="negocio" data-c="${c.id}">Negocio</button>` : ''}<button class="bot" data-a="quitar" data-c="${c.id}">Quitar</button>` : ''}</div></article>`;
@@ -225,7 +225,7 @@ function recoge() {
 }
 async function vuelta() {
   let v; try { v = JSON.parse(sessionStorage.getItem(KV)); } catch { /* nada que recoger */ }
-  if (!v) return; const p = centro(); if (!p) return; sessionStorage.removeItem(KV);
+  if (!v) return; const p = centro(); if (!p) return; sessionStorage.removeItem(KV); if (sessionStorage.getItem(KI)) return vueltaIA(v);
   vista = 'cuentas'; pinta();
   if (v.no || !v.codigo) return toast('No se ha añadido ninguna cuenta: has cancelado en Facebook.');
   caja('<p class="sv" role="status">Leyendo tus páginas…</p>');
@@ -331,6 +331,9 @@ document.addEventListener('click', (ev) => {
   if (a === 'alta-meta') altaInicio();
   if (a === 'alta-tiktok') altaTiktok();
   if (a === 'alta-ia') altaIA();
+  if (a === 'ia-entra') aIA(b);
+  if (a === 'ia-elige') eligeIA(b);
+  if (a === 'ia-salir') salirIA(b);
   if (a === 'datos-ia') altaDatos(cta(b.dataset.c));
   if (a === 'renombrar') renombra(cta(b.dataset.c));
   if (a === 'crear') { ed ??= nuevoEd(); if (!haciendo) { ed.cuenta = b.dataset.c; propon(); } vista = 'crear'; $('#v').textContent = ''; pinta(); scrollTo(0, 0); }
