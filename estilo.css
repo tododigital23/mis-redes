@@ -116,3 +116,6 @@ textarea{resize:vertical;font:inherit;font-weight:400}label .sv{font-weight:400}
 .res{display:grid;gap:8px;border-top:1px solid var(--linea);padding-top:16px}.res h3{font-size:16px}
 .pide{border-top:1px solid var(--linea);padding-top:16px}
 @media (max-width:720px){.rfila .valor{grid-template-columns:1fr;gap:4px}.cifras{gap:16px 28px}.cifras dd{font-size:24px}.rfila .n{font-size:11px;right:4px;top:4px}}
+.pruebas{list-style:none;margin:0;padding:0;display:grid;gap:12px}.pruebas li{display:grid;grid-template-columns:28px minmax(0,1fr);gap:12px;align-items:start}
+.pruebas li>span{width:28px;height:28px;border-radius:50%;display:grid;place-items:center;font-weight:700}.pruebas .si>span{background:var(--okf);color:var(--ok)}.pruebas .no>span{background:var(--avf);color:var(--av)}.pruebas li>div{padding-top:3px;overflow-wrap:anywhere}
+summary{cursor:pointer;min-height:44px;display:flex;align-items:center;color:var(--accion)}details .bot{margin-top:10px}

@@ -139,7 +139,7 @@ const V = {
     const todo = todas().filter((p) => p.estado === 'published'), l = todo.filter((p) => p.resultados?.ig || p.resultados?.fb), v = l.filter((p) => !tipoR || (tipoR === 'reel') === esVideo(p)).sort((a, b) => (vis(b) ?? -1) - (vis(a) ?? -1) || new Date(b.fecha) - new Date(a.fecha)), max = Math.max(0, ...v.map((p) => vis(p) ?? 0));
     const que = { '': 'publicaciones', reel: 'vídeos', foto: 'publicaciones con fotos' }[tipoR];
     return cab('Resultados', filtros()) + avisos() + `<div class="filtro tipos" role="group" aria-label="Filtrar por tipo">${[['', 'Todo'], ['reel', 'Vídeos'], ['foto', 'Fotos']].map(([k, t]) => `<button data-t="${k}" aria-pressed="${tipoR === k}">${t}</button>`).join('')}</div>`
-      + (v.length ? `<dl class="cifras">${[['Visualizaciones', 'visualizaciones'], ['Me gusta', 'me_gusta'], ['Comentarios', 'comentarios'], ['Guardados', 'guardados'], ['Compartidos', 'compartidos']].map(([t, k]) => `<div><dt>${t}</dt><dd>${suma(v, k)}</dd></div>`).join('')}</dl><p class="sv">En Instagram, sumando ${v.length === 1 ? '1 publicación' : `${v.length} ${que}`}. Cada una se mide a diario durante los 8 primeros días.</p>${tipoR ? '' : compara(v)}<h2 class="sub">De más a menos vistas</h2>${v.map((p) => { const n = vis(p), x = datosDe(p.resultados.ig, ['visualizaciones']), y = datosDe(p.resultados.fb); return `<article class="rfila">${mini(p, TIPO[p.tipo] ? `<span class="n">${TIPO[p.tipo]}</span>` : '')}<div><p class="meta"><span>${e(cta(p.cuenta).nombre)}</span><span>${f(p.fecha, { day: 'numeric', month: 'short', year: 'numeric' })}</span></p><h3 class="tit">${titulo(p)}</h3>${typeof n === 'number' ? `<p class="valor">${barra(n, max)}<span><b>${num(n)}</b> ${n === 1 ? 'visualización' : 'visualizaciones'}</span></p>` : '<p class="sv">Sin dato de visualizaciones</p>'}${x.length ? `<p class="meta">${x.map((t) => `<span>${t}</span>`).join('')}</p>` : ''}${y.length ? `<p class="meta"><span>En Facebook: ${y.join(', ')}</span></p>` : ''}</div></article>`; }).join('')}`
+      + (v.length ? `<dl class="cifras">${[['Visualizaciones', 'visualizaciones'], ['Me gusta', 'me_gusta'], ['Comentarios', 'comentarios'], ['Guardados', 'guardados'], ['Compartidos', 'compartidos']].map(([t, k]) => `<div><dt>${t}</dt><dd>${suma(v, k)}</dd></div>`).join('')}</dl><p class="sv">En Instagram, sumando ${v.length === 1 ? '1 publicación' : `${v.length} ${que}`}. ${v.some((p) => p.resultados.medido) ? ' Las de tus cuentas fijas se miden a diario durante los 8 primeros días.' : ''}${v.some((p) => !p.resultados.medido) ? ' Las demás son de este momento.' : ''}</p>${tipoR ? '' : compara(v)}<h2 class="sub">De más a menos vistas</h2>${v.map((p) => { const n = vis(p), x = datosDe(p.resultados.ig, ['visualizaciones']), y = datosDe(p.resultados.fb); return `<article class="rfila">${mini(p, TIPO[p.tipo] ? `<span class="n">${TIPO[p.tipo]}</span>` : '')}<div><p class="meta"><span>${e(cta(p.cuenta).nombre)}</span><span>${f(p.fecha, { day: 'numeric', month: 'short', year: 'numeric' })}</span></p><h3 class="tit">${titulo(p)}</h3>${typeof n === 'number' ? `<p class="valor">${barra(n, max)}<span><b>${num(n)}</b> ${n === 1 ? 'visualización' : 'visualizaciones'}</span></p>` : '<p class="sv">Sin dato de visualizaciones</p>'}${x.length ? `<p class="meta">${x.map((t) => `<span>${t}</span>`).join('')}</p>` : ''}${y.length ? `<p class="meta"><span>En Facebook: ${y.join(', ')}</span></p>` : ''}</div></article>`; }).join('')}`
         : `<p class="vacio">${tipoR === 'reel' ? 'Todavía no hay ningún vídeo con datos. Se miden cada tarde desde el día en que salen.' : 'Todavía no hay datos. Se miden cada tarde desde el día en que sale cada publicación.'}</p>`);
   },
   proximas() {
@@ -156,7 +156,7 @@ const V = {
   cuentas() {
     return cab('Cuentas', `<div class="acc"><button class="bot" data-a="actualizar">Actualizar</button>${centro() ? '<button class="bot p" data-a="alta">Añadir cuenta</button>' : ''}</div>`) + avisos() + C().map((c) => {
       const d = datos[c.id] || {}, n = (d.publicaciones || []).filter((p) => p.estado === 'approved').length, foto = web(d.cuenta?.foto), [perm, pronto] = permiso(d), mal = d.fallo || d.avisos?.length || pronto;
-      return `<article class="cuenta"><div class="ini" style="background:${c.color}">${foto ? `<img src="${foto}" alt="">` : e(c.ini)}</div><div><h2>${e(d.cuenta?.nombre || c.nombre)}</h2><p class="sv">${d.cuenta?.ig ? `@${e(d.cuenta.ig)}. ` : ''}${n ? `${n} ${n === 1 ? 'aprobada' : 'aprobadas'}.` : c.proy && d.negocio && !d.negocio.ficha ? 'Faltan los datos del negocio.' : 'Nada aprobado.'}</p>${perm ? `<p class="sv">${perm}</p>` : ''}</div><span class="estado ${mal ? 'draft' : 'approved'}">${mal ? 'Revisar' : 'Conectada'}</span>${c.proy ? `<div class="acc quita">${d.negocio ? `<button class="bot ${d.negocio.ficha ? '' : 'p'}" data-a="negocio" data-c="${c.id}">Negocio</button>` : ''}<button class="bot" data-a="quitar" data-c="${c.id}">Quitar</button></div>` : ''}</article>`;
+      return `<article class="cuenta"><div class="ini" style="background:${c.color}">${foto ? `<img src="${foto}" alt="">` : e(c.ini)}</div><div><h2>${e(d.cuenta?.nombre || c.nombre)}</h2><p class="sv">${d.cuenta?.ig ? `@${e(d.cuenta.ig)}. ` : ''}${n ? `${n} ${n === 1 ? 'aprobada' : 'aprobadas'}.` : c.proy && d.negocio && !d.negocio.ficha ? 'Faltan los datos del negocio.' : 'Nada aprobado.'}</p>${perm ? `<p class="sv">${perm}</p>` : ''}</div><span class="estado ${mal ? 'draft' : 'approved'}">${mal ? 'Revisar' : 'Conectada'}</span><div class="acc quita"><button class="bot" data-a="comprobar" data-c="${c.id}">Comprobar</button>${c.proy ? `${d.negocio ? `<button class="bot ${d.negocio.ficha ? '' : 'p'}" data-a="negocio" data-c="${c.id}">Negocio</button>` : ''}<button class="bot" data-a="quitar" data-c="${c.id}">Quitar</button>` : ''}</div></article>`;
     }).join('') + '<button class="bot mas solo-movil" data-a="salir">Cerrar sesión</button>';
   },
 };
@@ -173,12 +173,13 @@ const NOA = {
   sesion: NO.sesion, permiso: NO.permiso, cambio: 'Esa página ya no aparece. Empieza otra vez.',
 };
 let alta = null;
-const caja = (h) => { const d = $('#alta'); d.innerHTML = `<div class="dentro"><div class="arriba"><h2>Añadir cuenta</h2><button class="x" data-a="cerrar" aria-label="Cerrar">×</button></div>${h}</div>`; if (!d.open) d.showModal(); };
+const caja = (h, t = 'Añadir cuenta') => { const d = $('#alta'); d.innerHTML = `<div class="dentro"><div class="arriba"><h2>${e(t)}</h2><button class="x" data-a="cerrar" aria-label="Cerrar">×</button></div>${h}</div>`; if (!d.open) d.showModal(); };
 const altaMal = (x) => caja(`<p class="nota" style="margin:0">${e(x.message === 'faltan_permisos' ? 'Faltan permisos. Empieza otra vez y deja activados todos los que pide Facebook.' : NOA[x.message] || 'No se ha podido conectar. Revisa internet y prueba otra vez.')}</p><button class="bot p" data-a="alta">Empezar otra vez</button>`);
 function altaInicio() {
   caja(`<p>Entra con tu Facebook y da permiso. Tu contraseña solo la ve Facebook.</p>
 <p class="nota" style="margin:0">Deja marcadas también las páginas que ya usas: ${C().map((c) => e(c.nombre)).join(', ')}. Si quitas alguna, dejará de publicarse.</p>
-<p class="sv">Si Facebook dice que ya diste acceso, elige editarlo para marcar la página nueva y su Instagram. El Instagram tiene que ser profesional y estar unido a la página.</p><button class="bot p" data-a="facebook">Continuar con Facebook</button>`);
+<p class="sv">Si Facebook dice que ya diste acceso, elige editarlo para marcar la página nueva y su Instagram. El Instagram tiene que ser profesional y estar unido a la página.</p><button class="bot p" data-a="facebook">Continuar con Facebook</button>
+<details><summary>¿Facebook dice que un permiso no es válido?</summary><p class="sv">Entra sin estadísticas. Podrás publicar igual, pero solo verás me gusta y comentarios.</p><button class="bot" data-a="facebook" data-basico="1">Entrar sin estadísticas</button></details>`);
 }
 function altaLista() {
   const ya = new Set(C().filter((c) => !c.proy).map((c) => c.pagina)), otras = new Set(C().filter((c) => c.proy).map((c) => c.pagina)), hay = new Set(alta.paginas.map((x) => x.id));
@@ -203,16 +204,31 @@ async function vuelta() {
 }
 async function aFacebook(b) {
   b.disabled = true;
-  try { const u = (await pide(centro(), '', { accion: 'empezar' })).url; if (!u.startsWith('https://www.facebook.com/')) throw new Error('url'); location.href = u; } catch (x) { altaMal(x); }
+  try { const u = (await pide(centro(), '', { accion: 'empezar', ...(b.dataset.basico ? { basico: true } : {}) })).url; if (!u.startsWith('https://www.facebook.com/')) throw new Error('url'); location.href = u; } catch (x) { altaMal(x); }
 }
 $('#alta').addEventListener('submit', async (ev) => {
   ev.preventDefault(); if (ev.target.classList.contains('negocio')) return guardaNegocio(ev.target); const pagina = new FormData(ev.target).get('pagina'), b = ev.target.querySelector('.bot.p'); if (!pagina) return; b.disabled = true; b.textContent = 'Conectando…';
   try {
     await pide(centro(), '', { accion: 'elegir', estado: alta.estado, pagina }); const n = alta.paginas.find((x) => x.id === pagina).nombre;
     alta = null; $('#alta').close(); cambios++; await carga(); toast(`${n} está conectada.`);
-    const c = C().find((x) => x.proy && x.pagina === pagina); if (c && datos[c.id]?.negocio && !datos[c.id].negocio.ficha) negocio(c.id);
+    const c = C().find((x) => x.proy && x.pagina === pagina); if (c) comprueba(c.id);
   } catch (x) { altaMal(x); }
 });
+// ---------- comprobar la conexión ----------
+const PRUEBAS = {
+  conexion: ['Facebook reconoce el permiso', 'El permiso ya no sirve.'], unido: ['Instagram está unido a la página', 'El Instagram ya no está unido a esta página. Únelos en Meta Business Suite.'],
+  ig: ['Puede publicar en Instagram', 'Meta no deja publicar en este Instagram.'], fb: ['Puede publicar en Facebook', 'Falta el permiso para publicar en la página.'], resultados: ['Puede leer los resultados', 'Se publica igual, pero solo verás me gusta y comentarios.'],
+};
+const SIGNO = { si: ['✓', 'Bien'], no: ['✗', 'Falla'], nose: ['?', 'Sin comprobar'] };
+async function comprueba(id) {
+  const c = cta(id); if (!c) return; caja('<p class="sv" role="status">Comprobando con Meta…</p>', c.nombre); const m = $('#alta .dentro'); let h;
+  try {
+    const l = (await pide(c, '', { accion: 'comprobar' })).puntos, mal = l.filter((x) => x.estado === 'no'), falta = c.proy && datos[id]?.negocio && !datos[id].negocio.ficha;
+    h = `<p><b>${!mal.length ? (l.some((x) => x.estado === 'nose') ? 'Conectada. Hay algo que Meta no ha dejado comprobar.' : 'Todo bien: la conexión funciona.') : mal.every((x) => x.que === 'resultados') ? 'Conectada, pero sin estadísticas completas.' : 'Hay que arreglar la conexión.'}</b></p><ul class="pruebas">${l.filter((x) => PRUEBAS[x.que]).map((x) => { const [s, t] = SIGNO[x.estado] || SIGNO.nose; return `<li class="${x.estado === 'si' ? 'si' : 'no'}"><span role="img" aria-label="${t}">${s}</span><div>${PRUEBAS[x.que][0]}${x.estado === 'no' ? `<p class="sv">${PRUEBAS[x.que][1]}${x.detalle ? ` Meta dice: ${e(x.detalle)}` : ''}</p>` : x.estado === 'nose' ? '<p class="sv">Meta no ha dado una respuesta clara.</p>' : ''}</div></li>`; }).join('')}</ul>
+${mal.length ? `<p class="sv">${c.proy ? 'Para arreglarlo, entra otra vez con Facebook y deja activados todos los permisos. No se pierde nada de la cuenta.' : 'Es una cuenta fija: su permiso se renueva en Supabase. Pídeselo a Claude.'}</p>` : ''}<div class="acc">${mal.length && c.proy ? '<button class="bot" data-a="alta">Entrar otra vez</button>' : ''}${falta ? `<button class="bot p" data-a="negocio" data-c="${c.id}">Seguir con los datos del negocio</button>` : ''}</div>`;
+  } catch (x) { h = `<p class="nota" style="margin:0">${e(x.message === 'sesion' || x.message === 'permiso' ? NO[x.message] : 'No se ha podido comprobar. Prueba otra vez dentro de un rato.')}</p><button class="bot" data-a="comprobar" data-c="${c.id}">Comprobar otra vez</button>`; }
+  if (m.isConnected && $('#alta').open) caja(h, c.nombre); // si se ha cerrado mientras tanto, no vuelve a aparecer
+}
 function quitar(b) {
   const c = cta(b.dataset.c), d = $('#alta'); if (!c) return;
   d.innerHTML = `<div class="dentro"><h2>¿Quitar ${e(c.nombre)}?</h2><p>Se borran su permiso, su calendario, los datos del negocio y las fotos que has subido aquí. Lo aprobado no saldrá. Lo ya publicado sigue en Instagram y Facebook.</p><div class="acc"><button class="bot p" data-a="quitar-si" data-c="${c.id}">Quitar</button><button class="bot" data-a="cerrar">Cancelar</button></div></div>`; d.showModal();
@@ -265,9 +281,9 @@ function entrada() { datos = {}; vista = 'proximas'; filtro = ''; $('#v').textCo
 function ficha(p) {
   const d = $('#ficha'), dejado = d.open && $('#ficha [name=pedido]')?.value, l = enlaces(p), // lo escrito y no pedido no se pierde al guardar otra cosa
     ed = editable(p), fotos = p.fotos.map(web).filter(Boolean);
-  const propia = !cta(p.cuenta).proy, suya = p.estado === 'draft' || (propia && p.estado === 'approved'), que = p.tipo === 'reel' ? 'el vídeo' : p.fotos.length > 1 ? 'las imágenes' : 'la imagen';
-  const pide = !propia || !ed ? '' : p.pedido ? `<section class="res"><h3>Cambio pedido</h3><p class="texto">${e(p.pedido)}</p><p class="sv">Se prepara cada día a las 12:00, hora de España. Después verás aquí la versión nueva para aprobarla. Si la apruebas ahora, saldrá sin el cambio.</p><div class="acc"><button class="bot" data-a="anular" ${ids(p)}>Anular el pedido</button></div></section>`
-    : `<form class="redacta pide" ${ids(p)}><label>¿Quieres cambiar ${que}?<textarea name="pedido" rows="3" maxlength="600" placeholder="Por ejemplo: pon otra foto en la portada"></textarea></label><p class="sv">Claude prepara la versión nueva a las 12:00, hora de España.${p.estado === 'approved' ? ' Mientras tanto queda en borrador y no sale.' : ''} Tendrás que aprobarla.</p><div class="acc"><button class="bot" ${ids(p)}>Pedir el cambio</button></div></form>`;
+  const cuando = cta(p.cuenta).proy ? '9:00' : '12:00', suya = ed, que = p.tipo === 'reel' ? 'el vídeo' : p.fotos.length > 1 ? 'las imágenes' : 'la imagen';
+  const pide = !ed ? '' : p.pedido ? `<section class="res"><h3>Cambio pedido</h3><p class="texto">${e(p.pedido)}</p><p class="sv">Se prepara cada día a las ${cuando}, hora de España. Después verás aquí la versión nueva para aprobarla. Si la apruebas ahora, saldrá sin el cambio.</p><div class="acc"><button class="bot" data-a="anular" ${ids(p)}>Anular el pedido</button></div></section>`
+    : `<form class="redacta pide" ${ids(p)}><label>¿Quieres cambiar ${que}?<textarea name="pedido" rows="3" maxlength="600" placeholder="Por ejemplo: pon otra foto en la portada"></textarea></label><p class="sv">Claude prepara la versión nueva a las ${cuando}, hora de España.${p.estado === 'approved' ? ' Mientras tanto queda en borrador y no sale.' : ''} Tendrás que aprobarla.</p><div class="acc"><button class="bot" ${ids(p)}>Pedir el cambio</button></div></form>`;
   d.innerHTML = `<div class="dentro"><div class="arriba"><p class="meta"><b style="color:var(--tinta)">${e(cta(p.cuenta).nombre)}</b>${est(p)}</p><button class="x" data-a="cerrar" aria-label="Cerrar">×</button></div>${video(p) ? `<video class="clip" src="${video(p)}" poster="${fotos[0]}" controls playsinline preload="metadata" aria-label="Vídeo"></video>` : fotos.length ? `<div class="pase" tabindex="0" aria-label="Fotos">${fotos.map((x, i) => `<img src="${x}" alt="Foto ${i + 1} de ${fotos.length}">`).join('')}</div>` : ''}<p class="sv">${p.estado === 'published' ? 'Salió el' : p.estado === 'approved' ? 'Saldrá el' : 'Prevista para el'} ${f(p.fecha, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })} a las ${hora(p.fecha)} (hora de España), en ${redes(p)}.</p>${ed ? `${p.estado === 'draft' && pasada(p) ? '<p class="nota" style="margin:0">Su hora ya pasó. Elige otra para poder aprobarla.</p>' : ''}${boton(p) ? `<div class="acc">${boton(p)}</div>` : ''}${horas(p)}` : ''}${p.estado === 'failed' ? '<p class="sv">No se repite sola, por si llegó a salir en alguna red. Míralo antes en Instagram y Facebook.</p>' : ''}${p.error && p.estado !== 'published' ? `<p class="nota" style="margin:0">Último error: ${e(p.error)}</p>` : ''}${l ? `<p class="meta">${l}</p>` : ''}${bloqueR(p)}${suya ? `<form class="redacta" ${ids(p)}><label>Texto<textarea name="texto" rows="12" maxlength="2200" required>${e(p.texto)}</textarea></label><div class="acc"><button class="bot" ${ids(p)}>${p.estado === 'approved' ? 'Guardar y mantener aprobada' : 'Guardar texto'}</button>${p.estado === 'draft' ? `<button type="button" class="bot" data-a="descartar" ${ids(p)}>Descartar</button>` : ''}</div></form>${pide}` : `<p class="texto">${e(p.texto)}</p>`}</div>`;
   if (dejado) $('#ficha [name=pedido]')?.setRangeText(dejado);
   if (!d.open) { d.showModal(); d.scrollTop = 0; }
@@ -283,6 +299,7 @@ document.addEventListener('click', (ev) => {
   if (a === 'mas') mas(b);
   if (a === 'alta') altaInicio();
   if (a === 'facebook') aFacebook(b);
+  if (a === 'comprobar') comprueba(b.dataset.c);
   if (a === 'quitar') quitar(b);
   if (a === 'quitar-si') quitarSi(b);
   if (a === 'negocio') negocio(b.dataset.c);
