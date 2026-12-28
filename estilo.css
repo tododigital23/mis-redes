@@ -89,3 +89,7 @@ nav .fin{margin-top:auto}
 @media (min-width:721px){.solo-movil{display:none}}
 .cuando{display:grid;grid-template-columns:minmax(0,1fr) 116px;gap:12px;border-top:1px solid var(--linea);border-bottom:1px solid var(--linea);padding:16px 0}
 .cuando .bot{grid-column:1/-1;justify-self:start}
+.lista-pag{display:grid;gap:10px}
+.pag:has(:disabled){opacity:.6}
+.cuenta:has(.quita){grid-template-columns:52px minmax(0,1fr) auto auto}
+@media (max-width:720px){.cuenta:has(.quita){grid-template-columns:52px minmax(0,1fr)}.cuenta .quita{grid-column:2;justify-self:start}}

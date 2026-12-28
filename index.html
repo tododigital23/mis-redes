@@ -6,6 +6,7 @@
 <title>Mis redes</title><link rel="manifest" href="manifest.webmanifest"><link rel="icon" href="icono-192.png"><link rel="apple-touch-icon" href="icono-192.png">
 <link rel="stylesheet" href="estilo.css"></head><body>
 <div class="entrada" id="entrada" hidden><form><h1>Mis redes</h1>
+<p class="sv" id="seguir" hidden>Entra para terminar de añadir la cuenta.</p>
 <label>Correo<input type="email" name="correo" autocomplete="username" required></label>
 <label>Contraseña<input type="password" name="clave" autocomplete="current-password" required></label>
 <p class="mal" id="mal" role="alert" hidden></p><button class="bot p">Entrar</button></form></div>
@@ -15,5 +16,5 @@
 <button data-v="publicadas"><svg viewBox="0 0 24 24"><rect x="3.500" y="3.500" width="7" height="7" rx="1.500"/><rect x="13.500" y="3.500" width="7" height="7" rx="1.500"/><rect x="3.500" y="13.500" width="7" height="7" rx="1.500"/><rect x="13.500" y="13.500" width="7" height="7" rx="1.500"/></svg>Publicadas</button>
 <button data-v="cuentas"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 20.500c1-4 4-6 8-6s7 2 8 6"/></svg>Cuentas</button><button class="fin" data-a="salir">Cerrar sesión</button></nav>
 <main id="v"></main></div>
-<dialog id="ficha" aria-label="Publicación"></dialog><div id="toast" role="status" popover="manual"></div>
+<dialog id="alta" aria-label="Añadir cuenta"></dialog><dialog id="ficha" aria-label="Publicación"></dialog><div id="toast" role="status" popover="manual"></div>
 <script src="config.js"></script><script src="app.js"></script></body></html>

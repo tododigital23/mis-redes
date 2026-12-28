@@ -9,6 +9,9 @@ const hora = (d) => f(d, { hour: '2-digit', minute: '2-digit' });
 const clave = (d) => new Intl.DateTimeFormat('en-CA', { timeZone: zona }).format(new Date(d));
 let vista = 'proximas', filtro = '', datos = {}, cargando = false, cuando = 0, cambios = 0;
 
+// Cuentas de config.js más las añadidas con Facebook, que se leen a través del Supabase que hace de centro
+const C = () => P.concat(P.flatMap((p) => (datos[p.id]?.otras || []).map((o) => ({ id: `${p.id}-${o.id}`, num: o.id, nombre: o.nombre, ini: o.nombre.trim().slice(0, 2).toUpperCase(), color: '#5b4b8a', pagina: o.page_id, url: p.url, anon: p.anon, proy: p.id }))));
+
 // ---------- sesión: el mismo correo y contraseña en cada proyecto ----------
 const K = 'mis-redes-sesion';
 let ses = {}; try { ses = JSON.parse(localStorage.getItem(K)) || {}; } catch { /* sesión ilegible: se pide entrar */ }
@@ -19,15 +22,17 @@ async function auth(p, tipo, cuerpo) {
   const j = await r.json();
   ses[p.id] = { t: j.access_token, r: j.refresh_token, x: Date.now() + (j.expires_in - 60) * 1000 }; guarda();
 }
-async function pide(p, q = '', cuerpo) {
+const renueva = {}; // una sola renovación a la vez por proyecto
+async function pide(c, q = '', cuerpo) {
+  const p = c.proy ? cta(c.proy) : c; if (c.num) q = `?cuenta=${c.num}${q.replace('?', '&')}`;
   for (let i = 0; i < 2; i++) {
     if (!ses[p.id]) throw new Error('sesion');
-    if (ses[p.id].x < Date.now()) try { await auth(p, 'refresh_token', { refresh_token: ses[p.id].r }); } catch (x) {
+    if (ses[p.id].x < Date.now()) try { await (renueva[p.id] ??= auth(p, 'refresh_token', { refresh_token: ses[p.id].r }).finally(() => { delete renueva[p.id]; })); } catch (x) {
       if (x.estado >= 400 && x.estado < 500 && x.estado !== 429) { delete ses[p.id]; guarda(); throw new Error('sesion'); } throw x;
     }
     const r = await fetch(`${p.url}/functions/v1/panel${q}`, { headers: { Authorization: `Bearer ${p.anon}`, apikey: p.anon, 'x-usuario': ses[p.id].t, ...(cuerpo ? { 'Content-Type': 'application/json' } : {}) }, ...(cuerpo ? { method: 'POST', body: JSON.stringify(cuerpo) } : {}) });
     if (r.ok) return r.json();
-    if (r.status === 409) throw new Error((await r.json()).error);
+    if (r.status === 409) { const j = await r.json(); throw Object.assign(new Error(j.error), { datos: j }); }
     if (r.status !== 401) throw new Error('servidor');
     if (i) throw new Error('permiso');
     ses[p.id].x = 0;
@@ -37,17 +42,18 @@ const FALLO = { sesion: 'hay que cerrar sesión y volver a entrar.', permiso: 't
 
 async function carga() {
   if (cargando) return; cargando = true; const antes = cambios; pinta();
-  await Promise.all(P.map(async (p) => {
+  const lee = async (p) => {
     try { const j = await pide(p); datos[p.id] = { ...j, fallo: '' }; } catch (x) { datos[p.id] = { publicaciones: [], mas: {}, avisos: [], ...datos[p.id], fallo: FALLO[x.message] || 'no hay conexión. Revisa internet y pulsa Actualizar.' }; }
-  }));
+  };
+  await Promise.all(P.map(lee)); await Promise.all(C().filter((c) => c.proy).map(lee));
   cargando = false; cuando = Date.now();
   if (antes !== cambios) return carga(); // se cambió algo mientras se leía
   if (!Object.keys(ses).length) return entrada();
-  pinta();
+  pinta(); vuelta();
 }
 async function mas(b) {
   b.disabled = true; b.textContent = 'Cargando…'; let mal = false;
-  await Promise.all(P.filter((p) => (!filtro || p.id === filtro) && hayMas(p)).map(async (p) => {
+  await Promise.all(C().filter((p) => (!filtro || p.id === filtro) && hayMas(p)).map(async (p) => {
     const d = datos[p.id];
     try {
       const q = new URLSearchParams(); for (const r of ['ig', 'fb']) if (d.mas[r]) q.set(r, d.mas[r]);
@@ -88,15 +94,15 @@ function deMadrid(dia, h) {
 
 // ---------- pantallas ----------
 const toast = (t) => { const x = $('#toast'); x.textContent = t; if (x.matches(':popover-open')) x.hidePopover(); x.showPopover(); clearTimeout(toast.t); toast.t = setTimeout(() => x.hidePopover(), 3600); };
-const cta = (id) => P.find((p) => p.id === id);
-const todas = () => P.filter((p) => !filtro || p.id === filtro).flatMap((p) => (datos[p.id]?.publicaciones || []).map((x) => ({ ...x, cuenta: p.id })));
+const cta = (id) => C().find((p) => p.id === id);
+const todas = () => C().filter((p) => !filtro || p.id === filtro).flatMap((p) => (datos[p.id]?.publicaciones || []).map((x) => ({ ...x, cuenta: p.id })));
 const titulo = (p) => e(p.texto.trim().split('\n')[0] || TIPO[p.tipo] || 'Sin texto');
 const est = (p) => `<span class="estado ${e(p.estado)}">${EST[p.estado] || e(p.estado)}</span>`;
 const redes = (p) => p.redes.map((r) => (r === 'ig' ? 'Instagram' : 'Facebook')).join(' y ');
 const mini = (p, x = '') => { const u = web(p.fotos[0]); return `<button class="mini ${u ? '' : 'sin'}" data-a="ver" data-id="${e(p.id)}" data-c="${p.cuenta}" aria-label="Ver publicación">${u ? `<img src="${u}" alt="" loading="lazy">` : ''}${x}</button>`; };
-const filtros = () => `<div class="filtro" role="group" aria-label="Filtrar por cuenta"><button data-f="" aria-pressed="${!filtro}">Todas</button>${P.map((c) => `<button data-f="${c.id}" aria-pressed="${filtro === c.id}">${e(c.nombre)}</button>`).join('')}</div>`;
+const filtros = () => `<div class="filtro" role="group" aria-label="Filtrar por cuenta"><button data-f="" aria-pressed="${!filtro}">Todas</button>${C().map((c) => `<button data-f="${c.id}" aria-pressed="${filtro === c.id}">${e(c.nombre)}</button>`).join('')}</div>`;
 const cab = (t, x) => `<div class="cab"><h1>${t}</h1>${x}</div>`;
-const avisos = () => P.filter((p) => !filtro || p.id === filtro).flatMap((p) => { const d = datos[p.id]; if (!d) return []; return d.fallo ? [`${p.nombre}: ${d.fallo}`] : d.avisos.length ? [`${p.nombre}: Meta no ha dejado leer todo. ${d.avisos.join('. ')}`] : []; }).map((t) => `<p class="nota">${e(t)}</p>`).join('');
+const avisos = () => C().filter((p) => !filtro || p.id === filtro).flatMap((p) => { const d = datos[p.id]; if (!d) return []; return d.fallo ? [`${p.nombre}: ${d.fallo}`] : d.avisos.length ? [`${p.nombre}: Meta no ha dejado leer todo. ${d.avisos.join('. ')}`] : []; }).map((t) => `<p class="nota">${e(t)}</p>`).join('');
 const enlaces = (p) => [[p.ig_url, 'Instagram'], [p.fb_url, 'Facebook']].filter(([u]) => web(u)).map(([u, t]) => `<a href="${web(u)}" target="_blank" rel="noopener noreferrer">${t}</a>`).join('');
 const PEND = (p) => p.estado !== 'published';
 const ids = (p) => `data-id="${e(p.id)}" data-c="${p.cuenta}"`;
@@ -112,19 +118,19 @@ const permiso = (d) => { const p = d.cuenta?.permiso; if (!d.cuenta) return ['',
 const V = {
   proximas() {
     const g = {}; todas().filter(PEND).sort((a, b) => new Date(a.fecha) - new Date(b.fecha)).forEach((p) => (g[clave(p.fecha)] ??= []).push(p));
-    const sin = P.filter((p) => (!filtro || p.id === filtro) && datos[p.id] && !datos[p.id].fallo && !datos[p.id].publicaciones.some(PEND));
+    const sin = C().filter((p) => !p.proy && (!filtro || p.id === filtro) && datos[p.id] && !datos[p.id].fallo && !datos[p.id].publicaciones.some(PEND));
     return cab('Próximas', filtros()) + avisos() + sin.map((c) => `<p class="nota">${e(c.nombre)} no tiene nada programado.</p>`).join('')
       + Object.entries(g).map(([d, ps]) => `<section class="dia"><div class="fecha"><b>${+d.slice(8)}</b><span>${f(ps[0].fecha, { weekday: 'long' })}, ${f(ps[0].fecha, { month: 'long' })}</span></div><div>${ps.map((p) => `<article class="fila">${mini(p)}<div><p class="meta"><span>${e(cta(p.cuenta).nombre)}</span><span>${hora(p.fecha)}</span></p><h2 class="tit">${titulo(p)}</h2><p class="meta">${est(p)}<span>${redes(p)}</span>${p.estado === 'draft' && pasada(p) ? '<span>Su hora ya pasó</span>' : ''}</p></div><div class="acc">${boton(p)}<button class="bot" data-a="ver" data-id="${e(p.id)}" data-c="${p.cuenta}">Ver</button></div></article>`).join('')}</div></section>`).join('');
   },
   publicadas() {
-    const l = todas().filter((p) => !PEND(p)).sort((a, b) => new Date(b.fecha) - new Date(a.fecha)), m = P.some((p) => (!filtro || p.id === filtro) && hayMas(p));
+    const l = todas().filter((p) => !PEND(p)).sort((a, b) => new Date(b.fecha) - new Date(a.fecha)), m = C().some((p) => (!filtro || p.id === filtro) && hayMas(p));
     return cab('Publicadas', filtros()) + avisos() + (l.length ? `<div class="rejilla">${l.map((p) => `<article>${mini(p, p.fotos.length > 1 ? `<span class="n">${p.fotos.length} fotos</span>` : TIPO[p.tipo] ? `<span class="n">${TIPO[p.tipo]}</span>` : '')}<p class="meta" style="margin-top:10px"><span>${e(cta(p.cuenta).nombre)}</span></p><h2 class="tit">${titulo(p)}</h2><p class="meta">${f(p.fecha, { day: 'numeric', month: 'short', year: 'numeric' })}, ${hora(p.fecha)}</p><p class="meta">${enlaces(p)}</p></article>`).join('')}</div>` : '<p class="vacio">No hay publicaciones que mostrar.</p>')
       + (m ? '<button class="bot mas" data-a="mas">Ver más antiguas</button>' : '');
   },
   cuentas() {
-    return cab('Cuentas', '<button class="bot" data-a="actualizar">Actualizar</button>') + avisos() + P.map((c) => {
+    return cab('Cuentas', `<div class="acc"><button class="bot" data-a="actualizar">Actualizar</button>${centro() ? '<button class="bot p" data-a="alta">Añadir cuenta</button>' : ''}</div>`) + avisos() + C().map((c) => {
       const d = datos[c.id] || {}, n = (d.publicaciones || []).filter((p) => p.estado === 'approved').length, foto = web(d.cuenta?.foto), [perm, pronto] = permiso(d), mal = d.fallo || d.avisos?.length || pronto;
-      return `<article class="cuenta"><div class="ini" style="background:${c.color}">${foto ? `<img src="${foto}" alt="">` : e(c.ini)}</div><div><h2>${e(d.cuenta?.nombre || c.nombre)}</h2><p class="sv">${d.cuenta?.ig ? `@${e(d.cuenta.ig)}. ` : ''}${n ? `${n} ${n === 1 ? 'aprobada' : 'aprobadas'}.` : 'Nada aprobado.'}</p>${perm ? `<p class="sv">${perm}</p>` : ''}</div><span class="estado ${mal ? 'draft' : 'approved'}">${mal ? 'Revisar' : 'Conectada'}</span></article>`;
+      return `<article class="cuenta"><div class="ini" style="background:${c.color}">${foto ? `<img src="${foto}" alt="">` : e(c.ini)}</div><div><h2>${e(d.cuenta?.nombre || c.nombre)}</h2><p class="sv">${d.cuenta?.ig ? `@${e(d.cuenta.ig)}. ` : ''}${n ? `${n} ${n === 1 ? 'aprobada' : 'aprobadas'}.` : c.proy ? 'De momento solo se ve lo publicado.' : 'Nada aprobado.'}</p>${perm ? `<p class="sv">${perm}</p>` : ''}</div><span class="estado ${mal ? 'draft' : 'approved'}">${mal ? 'Revisar' : 'Conectada'}</span>${c.proy ? `<button class="bot quita" data-a="quitar" data-c="${c.id}">Quitar</button>` : ''}</article>`;
     }).join('') + '<button class="bot mas solo-movil" data-a="salir">Cerrar sesión</button>';
   },
 };
@@ -133,7 +139,62 @@ function pinta() {
   $('#v').innerHTML = cargando && !Object.keys(datos).length ? '<p class="carga" role="status">Cargando tus publicaciones…</p>' : V[vista]();
   document.querySelectorAll('nav [data-v]').forEach((b) => (b.dataset.v === vista ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current')));
 }
-function entrada() { datos = {}; vista = 'proximas'; filtro = ''; $('#v').textContent = ''; $('#app').hidden = true; $('#entrada').hidden = false; if ($('#ficha').open) $('#ficha').close(); }
+// ---------- añadir cuenta ----------
+const KV = 'mis-redes-vuelta', centro = () => P.find((p) => datos[p.id]?.puede_anadir);
+const NOA = {
+  alta_caducada: 'Ha pasado demasiado tiempo o esta entrada ya se usó. Empieza otra vez.', facebook: 'Facebook no ha completado la entrada. Empieza otra vez.',
+  sin_instagram: 'Esa página no tiene un Instagram profesional unido.', sin_rol: 'No tienes permiso para publicar en esa página.', ya_esta: 'Esa cuenta ya está en la app.',
+  sesion: NO.sesion, permiso: NO.permiso, cambio: 'Esa página ya no aparece. Empieza otra vez.',
+};
+let alta = null;
+const caja = (h) => { const d = $('#alta'); d.innerHTML = `<div class="dentro"><div class="arriba"><h2>Añadir cuenta</h2><button class="x" data-a="cerrar" aria-label="Cerrar">×</button></div>${h}</div>`; if (!d.open) d.showModal(); };
+const altaMal = (x) => caja(`<p class="nota" style="margin:0">${e(x.message === 'faltan_permisos' ? 'Faltan permisos. Empieza otra vez y deja activados todos los que pide Facebook.' : NOA[x.message] || 'No se ha podido conectar. Revisa internet y prueba otra vez.')}</p><button class="bot p" data-a="alta">Empezar otra vez</button>`);
+function altaInicio() {
+  caja(`<p>Entra con tu Facebook y da permiso. Tu contraseña solo la ve Facebook.</p>
+<p class="nota" style="margin:0">Deja marcadas también las páginas que ya usas: ${C().map((c) => e(c.nombre)).join(', ')}. Si quitas alguna, dejará de publicarse.</p>
+<p class="sv">Si Facebook dice que ya diste acceso, elige editarlo para marcar la página nueva y su Instagram. El Instagram tiene que ser profesional y estar unido a la página.</p><button class="bot p" data-a="facebook">Continuar con Facebook</button>`);
+}
+function altaLista() {
+  const ya = new Set(C().filter((c) => !c.proy).map((c) => c.pagina)), otras = new Set(C().filter((c) => c.proy).map((c) => c.pagina)), hay = new Set(alta.paginas.map((x) => x.id));
+  const faltan = C().filter((c) => c.pagina && !hay.has(c.pagina));
+  const por = (x) => (ya.has(x.id) ? 'Ya está en la app' : !x.ig ? 'Sin Instagram profesional unido' : !x.puede ? 'No puedes publicar en ella' : ''), libres = alta.paginas.filter((x) => !por(x));
+  caja(`${faltan.length ? `<p class="nota" style="margin:0"><b>Atención:</b> en Facebook no has marcado ${faltan.map((c) => e(c.nombre)).join(', ')}. Puede dejar de publicarse. Entra otra vez y márcala.</p><button class="bot" data-a="facebook">Entrar otra vez</button>` : ''}
+${alta.paginas.length ? `<form class="lista-pag">${alta.paginas.map((x) => { const m = por(x); return `<label class="pag"><input type="radio" name="pagina" value="${e(x.id)}" ${m ? 'disabled' : ''} ${x === libres[0] ? 'checked' : ''}><span>${e(x.nombre)}<br><span class="sv">${x.ig ? `@${e(x.ig)}` : ''}${x.ig && (m || otras.has(x.id)) ? '. ' : ''}${m || (otras.has(x.id) ? 'Ya añadida: renueva su permiso' : '')}</span></span></label>`; }).join('')}${libres.length ? '<button class="bot p">Conectar</button>' : '<p class="sv">No hay ninguna página nueva que se pueda conectar.</p>'}</form>` : '<p>Facebook no ha enseñado ninguna página. Entra otra vez y marca la que quieras añadir.</p><button class="bot p" data-a="facebook">Entrar otra vez</button>'}`);
+}
+// Al volver de Facebook: la respuesta se guarda un momento, por si antes hay que iniciar sesión en la app
+function recoge() {
+  const q = new URLSearchParams(location.search); if (!q.has('state') && !q.has('error')) return;
+  sessionStorage.setItem(KV, JSON.stringify({ codigo: q.get('code') || '', estado: q.get('state') || '', no: q.has('error') }));
+  history.replaceState(null, '', location.pathname);
+}
+async function vuelta() {
+  let v; try { v = JSON.parse(sessionStorage.getItem(KV)); } catch { /* nada que recoger */ }
+  if (!v) return; const p = centro(); if (!p) return; sessionStorage.removeItem(KV);
+  vista = 'cuentas'; pinta();
+  if (v.no || !v.codigo) return toast('No se ha añadido ninguna cuenta: has cancelado en Facebook.');
+  caja('<p class="sv" role="status">Leyendo tus páginas…</p>');
+  try { alta = { estado: v.estado, paginas: (await pide(p, '', { accion: 'volver', codigo: v.codigo, estado: v.estado })).paginas }; altaLista(); } catch (x) { altaMal(x); }
+}
+async function aFacebook(b) {
+  b.disabled = true;
+  try { const u = (await pide(centro(), '', { accion: 'empezar' })).url; if (!u.startsWith('https://www.facebook.com/')) throw new Error('url'); location.href = u; } catch (x) { altaMal(x); }
+}
+$('#alta').addEventListener('submit', async (ev) => {
+  ev.preventDefault(); const pagina = new FormData(ev.target).get('pagina'), b = ev.target.querySelector('.bot.p'); if (!pagina) return; b.disabled = true; b.textContent = 'Conectando…';
+  try {
+    await pide(centro(), '', { accion: 'elegir', estado: alta.estado, pagina }); const n = alta.paginas.find((x) => x.id === pagina).nombre;
+    alta = null; $('#alta').close(); cambios++; await carga(); toast(`${n} está conectada.`);
+  } catch (x) { altaMal(x); }
+});
+function quitar(b) {
+  const c = cta(b.dataset.c), d = $('#alta'); if (!c) return;
+  d.innerHTML = `<div class="dentro"><h2>¿Quitar ${e(c.nombre)}?</h2><p>Se borra el permiso guardado y deja de verse en la app. Sus publicaciones siguen en Instagram y Facebook.</p><div class="acc"><button class="bot p" data-a="quitar-si" data-c="${c.id}">Quitar</button><button class="bot" data-a="cerrar">Cancelar</button></div></div>`; d.showModal();
+}
+async function quitarSi(b) {
+  const c = cta(b.dataset.c); b.disabled = true;
+  try { await pide(cta(c.proy), '', { accion: 'quitar', cuenta: c.num }); $('#alta').close(); if (filtro === c.id) filtro = ''; delete datos[c.id]; cambios++; await carga(); toast(`${c.nombre} ya no está en la app.`); } catch (x) { $('#alta').close(); toast(NO[x.message] && x.message !== 'cambio' ? NO[x.message] : 'No se ha podido quitar. Pulsa Actualizar y prueba otra vez.'); }
+}
+function entrada() { datos = {}; vista = 'proximas'; filtro = ''; $('#v').textContent = ''; $('#app').hidden = true; $('#entrada').hidden = false; for (const d of document.querySelectorAll('dialog[open]')) d.close(); $('#seguir').hidden = !sessionStorage.getItem(KV); }
 function ficha(p) {
   const d = $('#ficha'), l = enlaces(p), ed = editable(p), fotos = p.fotos.map(web).filter(Boolean);
   d.innerHTML = `<div class="dentro"><div class="arriba"><p class="meta"><b style="color:var(--tinta)">${e(cta(p.cuenta).nombre)}</b>${est(p)}</p><button class="x" data-a="cerrar" aria-label="Cerrar">×</button></div>${fotos.length ? `<div class="pase" tabindex="0" aria-label="Fotos">${fotos.map((x, i) => `<img src="${x}" alt="Foto ${i + 1} de ${fotos.length}">`).join('')}</div>` : ''}<p class="sv">${p.estado === 'published' ? 'Salió el' : p.estado === 'approved' ? 'Saldrá el' : 'Prevista para el'} ${f(p.fecha, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })} a las ${hora(p.fecha)} (hora de España), en ${redes(p)}.</p>${ed ? `${p.estado === 'draft' && pasada(p) ? '<p class="nota" style="margin:0">Su hora ya pasó. Elige otra para poder aprobarla.</p>' : ''}${boton(p) ? `<div class="acc">${boton(p)}</div>` : ''}${horas(p)}` : ''}${p.estado === 'failed' ? '<p class="sv">No se repite sola, por si llegó a salir en alguna red. Míralo antes en Instagram y Facebook.</p>' : ''}${p.error && p.estado !== 'published' ? `<p class="nota" style="margin:0">Último error: ${e(p.error)}</p>` : ''}${l ? `<p class="meta">${l}</p>` : ''}<p class="texto">${e(p.texto)}</p></div>`;
@@ -147,6 +208,10 @@ document.addEventListener('click', (ev) => {
   if (a === 'ver') { const p = datos[b.dataset.c]?.publicaciones.find((x) => x.id === b.dataset.id); if (p) ficha({ ...p, cuenta: b.dataset.c }); }
   if (a === 'cerrar') b.closest('dialog').close();
   if (a === 'mas') mas(b);
+  if (a === 'alta') altaInicio();
+  if (a === 'facebook') aFacebook(b);
+  if (a === 'quitar') quitar(b);
+  if (a === 'quitar-si') quitarSi(b);
   if (a === 'aprobar' || a === 'pausar') cambia(b, a);
   if (a === 'actualizar') { b.disabled = true; b.textContent = 'Actualizando…'; carga(); }
   if (a === 'salir') { for (const p of P) if (ses[p.id]) fetch(`${p.url}/auth/v1/logout?scope=local`, { method: 'POST', headers: { apikey: p.anon, Authorization: `Bearer ${ses[p.id].t}` } }).catch(() => {}); ses = {}; localStorage.removeItem(K); entrada(); }
@@ -169,4 +234,5 @@ $('#entrada form').addEventListener('submit', async (ev) => {
 });
 document.addEventListener('visibilitychange', () => { if (!document.hidden && cuando && Object.keys(ses).length && Date.now() - cuando > 3e5) carga(); });
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+recoge();
 if (Object.keys(ses).length) carga(); else entrada();
