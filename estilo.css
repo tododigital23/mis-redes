@@ -93,3 +93,12 @@ nav .fin{margin-top:auto}
 .pag:has(:disabled){opacity:.6}
 .cuenta:has(.quita){grid-template-columns:52px minmax(0,1fr) auto auto}
 @media (max-width:720px){.cuenta:has(.quita){grid-template-columns:52px minmax(0,1fr)}.cuenta .quita{grid-column:2;justify-self:start}}
+fieldset{border:0;padding:0;margin:0;display:grid;gap:10px;min-width:0}legend{font-weight:600;padding:0 0 6px}
+textarea{resize:vertical;font:inherit;font-weight:400}label .sv{font-weight:400}
+.dias{display:flex;flex-wrap:wrap;gap:4px 16px}.dias label{display:flex;gap:8px;align-items:center;font-weight:400;min-height:44px}.dias input{width:20px;min-height:20px;accent-color:var(--accion)}
+.tres{display:grid;grid-template-columns:1fr 1.3fr 72px;gap:12px}.tres input{padding:4px}
+.misfotos{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}.misfotos .sv{grid-column:1/-1}.mifoto{position:relative;aspect-ratio:1;background:var(--linea);border-radius:8px}.mifoto img{width:100%;aspect-ratio:1;object-fit:cover;border-radius:8px;display:block}
+.mifoto .x{position:absolute;top:0;right:0;margin:0;background:#0b151bb3;color:#fff;border-radius:0 8px 0 8px}
+.subir{justify-self:start;display:inline-flex;align-items:center;cursor:pointer;position:relative}.subir input{position:absolute;inset:0;opacity:0;cursor:pointer}.subir:focus-within{outline:3px solid var(--accion);outline-offset:2px}
+.redacta{display:grid;gap:12px}.redacta .acc{flex-direction:row;flex-wrap:wrap}.acc.quita{flex-direction:row}
+#alta:has(.negocio){width:min(620px,calc(100vw - 24px))}

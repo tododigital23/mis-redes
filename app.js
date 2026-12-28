@@ -24,7 +24,7 @@ async function auth(p, tipo, cuerpo) {
 }
 const renueva = {}; // una sola renovación a la vez por proyecto
 async function pide(c, q = '', cuerpo) {
-  const p = c.proy ? cta(c.proy) : c; if (c.num) q = `?cuenta=${c.num}${q.replace('?', '&')}`;
+  const p = c.proy ? cta(c.proy) : c; if (c.num && cuerpo) cuerpo = { ...cuerpo, cuenta: c.num }; if (c.num) q = `?cuenta=${c.num}${q.replace('?', '&')}`;
   for (let i = 0; i < 2; i++) {
     if (!ses[p.id]) throw new Error('sesion');
     if (ses[p.id].x < Date.now()) try { await (renueva[p.id] ??= auth(p, 'refresh_token', { refresh_token: ses[p.id].r }).finally(() => { delete renueva[p.id]; })); } catch (x) {
@@ -69,23 +69,25 @@ const hayMas = (p) => datos[p.id]?.mas?.ig || datos[p.id]?.mas?.fb;
 // ---------- cambios: aprobar, pausar y mover ----------
 const NO = {
   cambio: 'Esta publicación ha cambiado mientras la mirabas. Revísala otra vez.', ya_salio: 'Ya ha empezado a publicarse y no se puede cambiar.',
-  hora_pasada: 'Esa hora ya ha pasado. Elige otra.', sesion: 'Tu sesión ha caducado. Cierra sesión y vuelve a entrar.', permiso: 'Tu usuario no tiene acceso a esta cuenta.',
+  muchas_fotos: 'Ya hay 20 fotos. Quita alguna antes de añadir otra.', publicando: 'Se está publicando algo ahora mismo. Prueba dentro de media hora.', hora_pasada: 'Esa hora ya ha pasado. Elige otra.', sesion: 'Tu sesión ha caducado. Cierra sesión y vuelve a entrar.', permiso: 'Tu usuario no tiene acceso a esta cuenta.',
 };
 async function cambia(b, accion, nueva) {
   const id = b.dataset.id, c = b.dataset.c, d = datos[c], p = d?.publicaciones.find((x) => x.id === id); if (!p) return;
   const todos = document.querySelectorAll(`[data-id="${id}"][data-c="${c}"]:not(.mini)`); todos.forEach((x) => { x.disabled = true; });
   try {
     const n = (await pide(cta(c), '', { accion, id, estado: p.estado, fecha: p.fecha, texto: p.texto, fotos: p.fotos, nueva })).publicacion;
-    cambios++; const l = datos[c].publicaciones, i = l.findIndex((x) => x.id === id); if (i >= 0) l[i] = n;
-    pinta(); if ($('#ficha').open) ficha({ ...n, cuenta: c });
+    cambios++; const l = datos[c].publicaciones, i = l.findIndex((x) => x.id === id), fuera = accion === 'descartar'; if (i >= 0) fuera ? l.splice(i, 1) : l[i] = n;
+    pinta(); if (fuera) { $('#ficha').close(); return toast('Descartada. No se publicará.'); } if ($('#ficha').open) ficha({ ...n, cuenta: c });
     const cuandoSale = `${f(n.fecha, { weekday: 'long', day: 'numeric', month: 'long' })} a las ${hora(n.fecha)}`;
-    toast(accion === 'aprobar' ? `Aprobada. Saldrá el ${cuandoSale}.` : accion === 'pausar' ? 'Pausada. No saldrá hasta que la apruebes.' : `Cambiada al ${cuandoSale}.${n.estado === 'draft' ? ' Falta aprobarla.' : ''}`);
+    toast(accion === 'aprobar' ? `Aprobada. Saldrá el ${cuandoSale}.` : accion === 'pausar' ? 'Pausada. No saldrá hasta que la apruebes.' : accion === 'texto' ? 'Texto guardado. Falta aprobarla.' : `Cambiada al ${cuandoSale}.${n.estado === 'draft' ? ' Falta aprobarla.' : ''}`);
   } catch (x) {
     todos.forEach((y) => { y.disabled = false; });
     toast(NO[x.message] || 'No sé si se ha guardado. Mira cómo ha quedado antes de repetir.');
     if (x.message !== 'hora_pasada') { if ($('#ficha').open) $('#ficha').close(); cambios++; carga(); }
   }
 }
+// Si has escrito en el texto y no lo has guardado, no se aprueba el texto antiguo por error
+const sinGuardar = () => { const t = $('#ficha [name=texto]'); return $('#ficha').open && t && t.value.trim() !== t.defaultValue.trim(); };
 // Hora de España -> fecha exacta. Devuelve null si esa hora no existe (cambio de hora de marzo).
 function deMadrid(dia, h) {
   const v = (t) => `${clave(t)} ${f(t, { hour: '2-digit', hourCycle: 'h23' }).slice(0, 2)}`, q = `${dia} ${String(h).padStart(2, '0')}`, base = Date.parse(`${dia}T00:00:00Z`) + h * 36e5;
@@ -118,8 +120,8 @@ const permiso = (d) => { const p = d.cuenta?.permiso; if (!d.cuenta) return ['',
 const V = {
   proximas() {
     const g = {}; todas().filter(PEND).sort((a, b) => new Date(a.fecha) - new Date(b.fecha)).forEach((p) => (g[clave(p.fecha)] ??= []).push(p));
-    const sin = C().filter((p) => !p.proy && (!filtro || p.id === filtro) && datos[p.id] && !datos[p.id].fallo && !datos[p.id].publicaciones.some(PEND));
-    return cab('Próximas', filtros()) + avisos() + sin.map((c) => `<p class="nota">${e(c.nombre)} no tiene nada programado.</p>`).join('')
+    const sin = C().filter((p) => (!filtro || p.id === filtro) && datos[p.id] && !datos[p.id].fallo && !datos[p.id].publicaciones.some(PEND));
+    return cab('Próximas', filtros()) + avisos() + sin.map((c) => `<p class="nota">${e(c.nombre)} ${c.proy && !datos[c.id].negocio?.ficha ? 'aún no tiene los datos del negocio. Ábrela en Cuentas y pulsa Negocio.' : c.proy && !datos[c.id].negocio.ficha.activa ? 'tiene la preparación automática apagada.' : c.proy ? 'no tiene nada programado. Se prepara solo cada mañana.' : 'no tiene nada programado.'}</p>`).join('')
       + Object.entries(g).map(([d, ps]) => `<section class="dia"><div class="fecha"><b>${+d.slice(8)}</b><span>${f(ps[0].fecha, { weekday: 'long' })}, ${f(ps[0].fecha, { month: 'long' })}</span></div><div>${ps.map((p) => `<article class="fila">${mini(p)}<div><p class="meta"><span>${e(cta(p.cuenta).nombre)}</span><span>${hora(p.fecha)}</span></p><h2 class="tit">${titulo(p)}</h2><p class="meta">${est(p)}<span>${redes(p)}</span>${p.estado === 'draft' && pasada(p) ? '<span>Su hora ya pasó</span>' : ''}</p></div><div class="acc">${boton(p)}<button class="bot" data-a="ver" data-id="${e(p.id)}" data-c="${p.cuenta}">Ver</button></div></article>`).join('')}</div></section>`).join('');
   },
   publicadas() {
@@ -130,7 +132,7 @@ const V = {
   cuentas() {
     return cab('Cuentas', `<div class="acc"><button class="bot" data-a="actualizar">Actualizar</button>${centro() ? '<button class="bot p" data-a="alta">Añadir cuenta</button>' : ''}</div>`) + avisos() + C().map((c) => {
       const d = datos[c.id] || {}, n = (d.publicaciones || []).filter((p) => p.estado === 'approved').length, foto = web(d.cuenta?.foto), [perm, pronto] = permiso(d), mal = d.fallo || d.avisos?.length || pronto;
-      return `<article class="cuenta"><div class="ini" style="background:${c.color}">${foto ? `<img src="${foto}" alt="">` : e(c.ini)}</div><div><h2>${e(d.cuenta?.nombre || c.nombre)}</h2><p class="sv">${d.cuenta?.ig ? `@${e(d.cuenta.ig)}. ` : ''}${n ? `${n} ${n === 1 ? 'aprobada' : 'aprobadas'}.` : c.proy ? 'De momento solo se ve lo publicado.' : 'Nada aprobado.'}</p>${perm ? `<p class="sv">${perm}</p>` : ''}</div><span class="estado ${mal ? 'draft' : 'approved'}">${mal ? 'Revisar' : 'Conectada'}</span>${c.proy ? `<button class="bot quita" data-a="quitar" data-c="${c.id}">Quitar</button>` : ''}</article>`;
+      return `<article class="cuenta"><div class="ini" style="background:${c.color}">${foto ? `<img src="${foto}" alt="">` : e(c.ini)}</div><div><h2>${e(d.cuenta?.nombre || c.nombre)}</h2><p class="sv">${d.cuenta?.ig ? `@${e(d.cuenta.ig)}. ` : ''}${n ? `${n} ${n === 1 ? 'aprobada' : 'aprobadas'}.` : c.proy && d.negocio && !d.negocio.ficha ? 'Faltan los datos del negocio.' : 'Nada aprobado.'}</p>${perm ? `<p class="sv">${perm}</p>` : ''}</div><span class="estado ${mal ? 'draft' : 'approved'}">${mal ? 'Revisar' : 'Conectada'}</span>${c.proy ? `<div class="acc quita">${d.negocio ? `<button class="bot ${d.negocio.ficha ? '' : 'p'}" data-a="negocio" data-c="${c.id}">Negocio</button>` : ''}<button class="bot" data-a="quitar" data-c="${c.id}">Quitar</button></div>` : ''}</article>`;
     }).join('') + '<button class="bot mas solo-movil" data-a="salir">Cerrar sesión</button>';
   },
 };
@@ -180,24 +182,66 @@ async function aFacebook(b) {
   try { const u = (await pide(centro(), '', { accion: 'empezar' })).url; if (!u.startsWith('https://www.facebook.com/')) throw new Error('url'); location.href = u; } catch (x) { altaMal(x); }
 }
 $('#alta').addEventListener('submit', async (ev) => {
-  ev.preventDefault(); const pagina = new FormData(ev.target).get('pagina'), b = ev.target.querySelector('.bot.p'); if (!pagina) return; b.disabled = true; b.textContent = 'Conectando…';
+  ev.preventDefault(); if (ev.target.classList.contains('negocio')) return guardaNegocio(ev.target); const pagina = new FormData(ev.target).get('pagina'), b = ev.target.querySelector('.bot.p'); if (!pagina) return; b.disabled = true; b.textContent = 'Conectando…';
   try {
     await pide(centro(), '', { accion: 'elegir', estado: alta.estado, pagina }); const n = alta.paginas.find((x) => x.id === pagina).nombre;
     alta = null; $('#alta').close(); cambios++; await carga(); toast(`${n} está conectada.`);
+    const c = C().find((x) => x.proy && x.pagina === pagina); if (c && datos[c.id]?.negocio && !datos[c.id].negocio.ficha) negocio(c.id);
   } catch (x) { altaMal(x); }
 });
 function quitar(b) {
   const c = cta(b.dataset.c), d = $('#alta'); if (!c) return;
-  d.innerHTML = `<div class="dentro"><h2>¿Quitar ${e(c.nombre)}?</h2><p>Se borra el permiso guardado y deja de verse en la app. Sus publicaciones siguen en Instagram y Facebook.</p><div class="acc"><button class="bot p" data-a="quitar-si" data-c="${c.id}">Quitar</button><button class="bot" data-a="cerrar">Cancelar</button></div></div>`; d.showModal();
+  d.innerHTML = `<div class="dentro"><h2>¿Quitar ${e(c.nombre)}?</h2><p>Se borran su permiso, su calendario, los datos del negocio y las fotos que has subido aquí. Lo aprobado no saldrá. Lo ya publicado sigue en Instagram y Facebook.</p><div class="acc"><button class="bot p" data-a="quitar-si" data-c="${c.id}">Quitar</button><button class="bot" data-a="cerrar">Cancelar</button></div></div>`; d.showModal();
 }
 async function quitarSi(b) {
   const c = cta(b.dataset.c); b.disabled = true;
   try { await pide(cta(c.proy), '', { accion: 'quitar', cuenta: c.num }); $('#alta').close(); if (filtro === c.id) filtro = ''; delete datos[c.id]; cambios++; await carga(); toast(`${c.nombre} ya no está en la app.`); } catch (x) { $('#alta').close(); toast(NO[x.message] && x.message !== 'cambio' ? NO[x.message] : 'No se ha podido quitar. Pulsa Actualizar y prueba otra vez.'); }
 }
+// ---------- datos del negocio ----------
+const SEMANA = ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado', 'Domingo'];
+const CAMPOS = [
+  ['que', '¿Qué hace el negocio y dónde está?', 600, 2, 1], ['datos', 'Precios, horarios y condiciones que se pueden publicar', 4000, 6, 1, 'Solo se publicará lo que escribas aquí. Mantenlo al día.'],
+  ['contacto', '¿Cómo se reserva o se compra?', 400, 2, 1, 'Teléfono, web, WhatsApp… Será público.'], ['clientes', '¿A quién va dirigido?', 400, 2], ['tono', 'Tono', 200, 1, 0, 'Por ejemplo: cercano y alegre.'], ['nunca', '¿Qué no se debe publicar nunca?', 1000, 2],
+];
+const tiraFotos = (c) => { const l = datos[c].negocio.fotos; return `${l.map((x) => `<div class="mifoto"><img src="${web(x.url)}" alt="Foto del negocio"><button type="button" class="x" data-a="quitar-foto" data-c="${c}" data-foto="${+x.id}" aria-label="Quitar foto">×</button></div>`).join('')}${l.length ? '' : '<p class="sv">Sin fotos: se harán diseños solo con texto.</p>'}`; };
+function negocio(c) {
+  const n = datos[c].negocio, v = n.ficha || {}, d = $('#alta');
+  d.innerHTML = `<form class="dentro negocio" data-c="${c}"><div class="arriba"><h2>${e(cta(c).nombre)}</h2><button type="button" class="x" data-a="cerrar" aria-label="Cerrar">×</button></div>
+${CAMPOS.map(([k, t, max, filas, ob, nota]) => `<label>${t}${ob ? '' : ' (opcional)'}<textarea name="${k}" rows="${filas}" maxlength="${max}" ${ob ? 'required' : ''}>${e(v[k])}</textarea>${nota ? `<span class="sv">${nota}</span>` : ''}</label>`).join('')}
+<fieldset><legend>Días en que se publica</legend><div class="dias">${SEMANA.map((x, i) => `<label><input type="checkbox" name="dias" value="${i + 1}" ${(v.dias || [2, 4, 6]).includes(i + 1) ? 'checked' : ''}>${x}</label>`).join('')}</div></fieldset>
+<div class="tres"><label>Hora de España<select name="hora">${Array.from({ length: 24 }, (_, i) => `<option value="${i}" ${i === (v.hora ?? 16) ? 'selected' : ''}>${String(i).padStart(2, '0')}:00</option>`).join('')}</select></label><label>Español de<select name="espanol">${['España', 'Latinoamérica'].map((x) => `<option ${x === v.espanol ? 'selected' : ''}>${x}</option>`).join('')}</select></label><label>Color<input type="color" name="color" value="${/^#[0-9a-f]{6}$/i.test(v.color) ? v.color : '#1f4e5f'}"></label></div>
+<fieldset><legend>Fotos del negocio</legend><p class="sv">Sube solo fotos tuyas o con permiso, sin caras de menores. Quedan en una carpeta con enlace público.</p><div class="misfotos">${tiraFotos(c)}</div><label class="bot subir">Añadir fotos<input type="file" accept="image/*" multiple data-c="${c}"></label></fieldset>
+<label class="pag"><input type="checkbox" name="activa" ${v.activa === false ? '' : 'checked'}><span>Preparar borradores automáticamente<br><span class="sv">No se publica nada sin que lo apruebes.</span></span></label><button class="bot p">Guardar</button></form>`;
+  if (!d.open) d.showModal(); d.scrollTop = 0;
+}
+async function guardaNegocio(form) {
+  const c = form.dataset.c, d = new FormData(form), b = form.querySelector('.bot.p'), dias = d.getAll('dias').map(Number); if (!dias.length) return toast('Marca al menos un día.');
+  const ficha = Object.fromEntries(['que', 'datos', 'contacto', 'clientes', 'tono', 'nunca', 'espanol', 'color'].map((k) => [k, d.get(k).trim()])); Object.assign(ficha, { dias, hora: +d.get('hora'), activa: d.has('activa') });
+  if (!ficha.que || !ficha.datos || !ficha.contacto) return toast('Rellena los tres campos obligatorios.');
+  const antes = datos[c].negocio.ficha, aprob = datos[c].publicaciones.some((p) => p.estado === 'approved'); b.disabled = true;
+  try {
+    datos[c].negocio.ficha = (await pide(cta(c), '', { accion: 'ficha', ficha })).ficha; cambios++; $('#alta').close(); pinta();
+    toast(aprob && antes?.datos !== ficha.datos ? 'Guardado. Revisa lo que ya tienes aprobado: conserva los datos anteriores.' : ficha.activa ? 'Guardado. Los borradores se preparan cada mañana.' : 'Guardado. La preparación automática está apagada.');
+  } catch (x) { b.disabled = false; toast(NO[x.message] && x.message !== 'cambio' ? NO[x.message] : 'No se ha podido guardar. Prueba otra vez.'); }
+}
+// La foto se reduce aquí mismo; al rehacerla se pierden la ubicación y los demás datos ocultos
+async function reduce(archivo) {
+  const i = await createImageBitmap(archivo), k = Math.min(1, 1920 / Math.max(i.width, i.height)), x = document.createElement('canvas'); x.width = Math.round(i.width * k); x.height = Math.round(i.height * k);
+  const t = x.getContext('2d'); t.fillStyle = '#fff'; t.fillRect(0, 0, x.width, x.height); t.drawImage(i, 0, 0, x.width, x.height); return x.toDataURL('image/jpeg', .86).split(',')[1];
+}
+async function fotos(c, tarea) {
+  try { datos[c].negocio.fotos = (await tarea()).fotos; } finally { const m = $(`#alta form[data-c="${c}"] .misfotos`); if (m) m.innerHTML = tiraFotos(c); }
+}
+$('#alta').addEventListener('change', async (ev) => {
+  if (ev.target.type !== 'file') return; const i = ev.target, c = i.dataset.c, l = [...i.files]; i.disabled = true; let mal = '';
+  for (const a of l) { try { const data = await reduce(a); await fotos(c, () => pide(cta(c), '', { accion: 'foto', data })); } catch (x) { mal = NO[x.message] || 'Alguna foto no se ha podido subir. Prueba con otra o en JPG.'; if (x.message === 'muchas_fotos') break; } }
+  i.disabled = false; i.value = ''; toast(mal || (l.length === 1 ? 'Foto añadida.' : 'Fotos añadidas.'));
+});
 function entrada() { datos = {}; vista = 'proximas'; filtro = ''; $('#v').textContent = ''; $('#app').hidden = true; $('#entrada').hidden = false; for (const d of document.querySelectorAll('dialog[open]')) d.close(); $('#seguir').hidden = !sessionStorage.getItem(KV); }
 function ficha(p) {
   const d = $('#ficha'), l = enlaces(p), ed = editable(p), fotos = p.fotos.map(web).filter(Boolean);
-  d.innerHTML = `<div class="dentro"><div class="arriba"><p class="meta"><b style="color:var(--tinta)">${e(cta(p.cuenta).nombre)}</b>${est(p)}</p><button class="x" data-a="cerrar" aria-label="Cerrar">×</button></div>${fotos.length ? `<div class="pase" tabindex="0" aria-label="Fotos">${fotos.map((x, i) => `<img src="${x}" alt="Foto ${i + 1} de ${fotos.length}">`).join('')}</div>` : ''}<p class="sv">${p.estado === 'published' ? 'Salió el' : p.estado === 'approved' ? 'Saldrá el' : 'Prevista para el'} ${f(p.fecha, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })} a las ${hora(p.fecha)} (hora de España), en ${redes(p)}.</p>${ed ? `${p.estado === 'draft' && pasada(p) ? '<p class="nota" style="margin:0">Su hora ya pasó. Elige otra para poder aprobarla.</p>' : ''}${boton(p) ? `<div class="acc">${boton(p)}</div>` : ''}${horas(p)}` : ''}${p.estado === 'failed' ? '<p class="sv">No se repite sola, por si llegó a salir en alguna red. Míralo antes en Instagram y Facebook.</p>' : ''}${p.error && p.estado !== 'published' ? `<p class="nota" style="margin:0">Último error: ${e(p.error)}</p>` : ''}${l ? `<p class="meta">${l}</p>` : ''}<p class="texto">${e(p.texto)}</p></div>`;
+  const suya = cta(p.cuenta).proy && p.estado === 'draft';
+  d.innerHTML = `<div class="dentro"><div class="arriba"><p class="meta"><b style="color:var(--tinta)">${e(cta(p.cuenta).nombre)}</b>${est(p)}</p><button class="x" data-a="cerrar" aria-label="Cerrar">×</button></div>${fotos.length ? `<div class="pase" tabindex="0" aria-label="Fotos">${fotos.map((x, i) => `<img src="${x}" alt="Foto ${i + 1} de ${fotos.length}">`).join('')}</div>` : ''}<p class="sv">${p.estado === 'published' ? 'Salió el' : p.estado === 'approved' ? 'Saldrá el' : 'Prevista para el'} ${f(p.fecha, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })} a las ${hora(p.fecha)} (hora de España), en ${redes(p)}.</p>${ed ? `${p.estado === 'draft' && pasada(p) ? '<p class="nota" style="margin:0">Su hora ya pasó. Elige otra para poder aprobarla.</p>' : ''}${boton(p) ? `<div class="acc">${boton(p)}</div>` : ''}${horas(p)}` : ''}${p.estado === 'failed' ? '<p class="sv">No se repite sola, por si llegó a salir en alguna red. Míralo antes en Instagram y Facebook.</p>' : ''}${p.error && p.estado !== 'published' ? `<p class="nota" style="margin:0">Último error: ${e(p.error)}</p>` : ''}${l ? `<p class="meta">${l}</p>` : ''}${suya ? `<form class="redacta" ${ids(p)}><label>Texto<textarea name="texto" rows="12" maxlength="2200" required>${e(p.texto)}</textarea></label><div class="acc"><button class="bot" ${ids(p)}>Guardar texto</button><button type="button" class="bot" data-a="descartar" ${ids(p)}>Descartar</button></div></form>` : `<p class="texto">${e(p.texto)}</p>`}</div>`;
   if (!d.open) { d.showModal(); d.scrollTop = 0; }
 }
 document.addEventListener('click', (ev) => {
@@ -212,12 +256,17 @@ document.addEventListener('click', (ev) => {
   if (a === 'facebook') aFacebook(b);
   if (a === 'quitar') quitar(b);
   if (a === 'quitar-si') quitarSi(b);
-  if (a === 'aprobar' || a === 'pausar') cambia(b, a);
+  if (a === 'negocio') negocio(b.dataset.c);
+  if (a === 'quitar-foto') { b.disabled = true; fotos(b.dataset.c, () => pide(cta(b.dataset.c), '', { accion: 'quitar_foto', foto: +b.dataset.foto })).catch(() => toast('No se ha podido quitar la foto. Prueba otra vez.')); }
+  if (a === 'descartar') { if (b.dataset.si) cambia(b, a); else { b.dataset.si = 1; b.textContent = 'Sí, descartar'; } }
+  if (a === 'aprobar' || a === 'pausar') { if (a === 'aprobar' && sinGuardar()) toast('Has cambiado el texto. Guárdalo antes de aprobar.'); else cambia(b, a); }
   if (a === 'actualizar') { b.disabled = true; b.textContent = 'Actualizando…'; carga(); }
   if (a === 'salir') { for (const p of P) if (ses[p.id]) fetch(`${p.url}/auth/v1/logout?scope=local`, { method: 'POST', headers: { apikey: p.anon, Authorization: `Bearer ${ses[p.id].t}` } }).catch(() => {}); ses = {}; localStorage.removeItem(K); entrada(); }
 });
 $('#ficha').addEventListener('submit', (ev) => {
-  ev.preventDefault(); const d = new FormData(ev.target), nueva = deMadrid(d.get('dia'), +d.get('hora')), p = datos[ev.target.dataset.c]?.publicaciones.find((x) => x.id === ev.target.dataset.id);
+  ev.preventDefault();
+  if (ev.target.classList.contains('redacta')) { const t = ev.target.texto.value.trim(); return t ? cambia(ev.target.querySelector('button'), 'texto', t) : toast('Escribe el texto.'); }
+  if (sinGuardar()) return toast('Has cambiado el texto. Guárdalo primero.'); const d = new FormData(ev.target), nueva = deMadrid(d.get('dia'), +d.get('hora')), p = datos[ev.target.dataset.c]?.publicaciones.find((x) => x.id === ev.target.dataset.id);
   if (!nueva) return toast('Esa hora no existe ese día por el cambio de hora. Elige otra.');
   if (new Date(nueva) <= Date.now()) return toast(NO.hora_pasada);
   if (p && +new Date(p.fecha) === +new Date(nueva)) return toast('Ya está a esa hora.');
