@@ -7,7 +7,7 @@ const TIPO = { reel: 'Reel', story: 'Historia' };
 const zona = 'Europe/Madrid', f = (d, o) => new Intl.DateTimeFormat('es-ES', { timeZone: zona, ...o }).format(new Date(d));
 const hora = (d) => f(d, { hour: '2-digit', minute: '2-digit' });
 const clave = (d) => new Intl.DateTimeFormat('en-CA', { timeZone: zona }).format(new Date(d));
-let vista = 'proximas', filtro = '', datos = {}, cargando = false, cuando = 0, cambios = 0;
+let vista = 'proximas', filtro = '', tipoR = '', datos = {}, cargando = false, cuando = 0, cambios = 0;
 
 // Cuentas de config.js más las añadidas con Facebook, que se leen a través del Supabase que hace de centro
 const C = () => P.concat(P.flatMap((p) => (datos[p.id]?.otras || []).map((o) => ({ id: `${p.id}-${o.id}`, num: o.id, nombre: o.nombre, ini: o.nombre.trim().slice(0, 2).toUpperCase(), color: '#5b4b8a', pagina: o.page_id, url: p.url, anon: p.anon, proy: p.id }))));
@@ -79,7 +79,7 @@ async function cambia(b, accion, nueva) {
     cambios++; const l = datos[c].publicaciones, i = l.findIndex((x) => x.id === id), fuera = accion === 'descartar'; if (i >= 0) fuera ? l.splice(i, 1) : l[i] = n;
     pinta(); if (fuera) { $('#ficha').close(); return toast('Descartada. No se publicará.'); } if ($('#ficha').open) ficha({ ...n, cuenta: c });
     const cuandoSale = `${f(n.fecha, { weekday: 'long', day: 'numeric', month: 'long' })} a las ${hora(n.fecha)}`;
-    toast(accion === 'aprobar' ? `Aprobada. Saldrá el ${cuandoSale}.` : accion === 'pausar' ? 'Pausada. No saldrá hasta que la apruebes.' : accion === 'texto' ? 'Texto guardado. Falta aprobarla.' : `Cambiada al ${cuandoSale}.${n.estado === 'draft' ? ' Falta aprobarla.' : ''}`);
+    toast(accion === 'aprobar' ? `Aprobada. Saldrá el ${cuandoSale}.` : accion === 'pausar' ? 'Pausada. No saldrá hasta que la apruebes.' : accion === 'pedir' ? (nueva ? 'Pedido guardado. No saldrá hasta que apruebes la versión nueva.' : 'Pedido anulado. Falta aprobarla.') : accion === 'texto' ? (n.estado === 'approved' ? `Texto guardado. Sigue aprobada para el ${cuandoSale}.` : 'Texto guardado. Falta aprobarla.') : `Cambiada al ${cuandoSale}.${n.estado === 'draft' ? ' Falta aprobarla.' : ''}`);
   } catch (x) {
     todos.forEach((y) => { y.disabled = false; });
     toast(NO[x.message] || 'No sé si se ha guardado. Mira cómo ha quedado antes de repetir.');
@@ -87,7 +87,7 @@ async function cambia(b, accion, nueva) {
   }
 }
 // Si has escrito en el texto y no lo has guardado, no se aprueba el texto antiguo por error
-const sinGuardar = () => { const t = $('#ficha [name=texto]'); return $('#ficha').open && t && t.value.trim() !== t.defaultValue.trim(); };
+const sinGuardar = (n = 'texto') => { const t = $(`#ficha [name=${n}]`); return $('#ficha').open && t && t.value.trim() !== t.defaultValue.trim(); };
 // Hora de España -> fecha exacta. Devuelve null si esa hora no existe (cambio de hora de marzo).
 function deMadrid(dia, h) {
   const v = (t) => `${clave(t)} ${f(t, { hour: '2-digit', hourCycle: 'h23' }).slice(0, 2)}`, q = `${dia} ${String(h).padStart(2, '0')}`, base = Date.parse(`${dia}T00:00:00Z`) + h * 36e5;
@@ -119,16 +119,38 @@ const DIAS = (s) => Math.floor((s * 1000 - Date.now()) / 864e5), fechaS = (s) =>
 const permiso = (d) => { const p = d.cuenta?.permiso; if (!d.cuenta) return ['', 0]; if (!p) return ['No se ha podido comprobar si el permiso de Meta caduca.', 0];
   if (p.caduca) return [`El permiso de Meta caduca el ${fechaS(p.caduca)}.${DIAS(p.caduca) < 21 ? ' Hay que renovarlo antes.' : ''}`, DIAS(p.caduca) < 21];
   return p.datos && DIAS(p.datos) < 21 ? [`Meta pide renovar el acceso a los datos antes del ${fechaS(p.datos)}.`, 1] : ['El permiso de Meta no caduca.', 0]; };
+// ---------- resultados: lo que da Meta. Un dato que falta se deja fuera, no se cuenta como cero ----------
+const num = (x) => new Intl.NumberFormat('es-ES').format(x), esVideo = (p) => p.tipo === 'reel', plural = (x, a, b) => `${num(x)} ${x === 1 ? a : b}`;
+const vis = (p) => p.resultados?.ig?.visualizaciones;
+const NOMBRE = { visualizaciones: ['visualización', 'visualizaciones'], alcance: ['persona alcanzada', 'personas alcanzadas'], me_gusta: ['me gusta', 'me gusta'], comentarios: ['comentario', 'comentarios'], guardados: ['guardado', 'guardados'], compartidos: ['compartido', 'compartidos'], visitas_perfil: ['visita al perfil', 'visitas al perfil'], seguidores_nuevos: ['seguidor nuevo', 'seguidores nuevos'] };
+const datosDe = (d, sin = []) => Object.entries(NOMBRE).filter(([k]) => typeof d?.[k] === 'number' && !sin.includes(k)).map(([k, n]) => plural(d[k], ...n)).concat(typeof d?.ms_vistos_de_media === 'number' ? [`${num(Math.round(d.ms_vistos_de_media / 100) / 10)} s vistos de media`] : []);
+const barra = (v, max) => `<span class="barra" aria-hidden="true"><i style="width:${max ? Math.max(1, v / max * 100) : 0}%"></i></span>`;
+const suma = (l, k) => { const x = l.map((p) => p.resultados.ig?.[k]).filter((y) => typeof y === 'number'); return x.length ? num(x.reduce((a, y) => a + y, 0)) : '–'; };
+const MIN = 4; // con menos publicaciones de cada tipo no se compara
+function compara(l) {
+  const g = [['Vídeos', l.filter(esVideo)], ['Fotos', l.filter((p) => !esVideo(p))]].map(([t, x]) => [t, x.map(vis).filter((y) => typeof y === 'number')]), m = g.map(([, x]) => (x.length ? x.reduce((a, y) => a + y, 0) / x.length : 0)), max = Math.max(...m);
+  return `<section class="compara"><h2>¿Funcionan mejor los vídeos o las fotos?</h2>${g.every(([, x]) => x.length >= MIN) ? g.map(([t, x], i) => `<div class="par"><span>${t}</span>${barra(m[i], max)}<b>${num(Math.round(m[i]))}</b></div>`).join('') + `<p class="sv">Visualizaciones de media por publicación en Instagram, con ${g.map(([t, x]) => plural(x.length, t === 'Vídeos' ? 'vídeo' : 'publicación con fotos', t === 'Vídeos' ? 'vídeos' : 'publicaciones con fotos')).join(' y ')}.</p>` : `<p class="sv">Todavía no hay datos suficientes. Hacen falta ${MIN} de cada tipo y hay ${g.map(([t, x]) => plural(x.length, t === 'Vídeos' ? 'vídeo' : 'publicación con fotos', t === 'Vídeos' ? 'vídeos' : 'publicaciones con fotos')).join(' y ')}.</p>`}</section>`;
+}
+const medido = (r) => (r.medido ? `Medido el ${f(r.medido, { day: 'numeric', month: 'long' })} a las ${hora(r.medido)}${typeof r.dias === 'number' ? `, ${plural(Math.round(r.dias), 'día', 'días')} después de salir` : ''}.` : 'Datos de este momento.');
+const bloqueR = (p) => { if (p.estado !== 'published') return ''; const r = p.resultados, l = r ? [['Instagram', r.ig], ['Facebook', r.fb]].map(([t, d]) => [t, datosDe(d)]).filter(([, d]) => d.length) : [];
+  return `<section class="res"><h3>Resultados</h3>${l.length ? l.map(([t, d]) => `<p><b>${t}</b><br>${d.join(' · ')}</p>`).join('') + `<p class="sv">${medido(r)}</p>` : '<p class="sv">Todavía no hay datos.</p>'}</section>`; };
 const V = {
+  resultados() {
+    const todo = todas().filter((p) => p.estado === 'published'), l = todo.filter((p) => p.resultados?.ig || p.resultados?.fb), v = l.filter((p) => !tipoR || (tipoR === 'reel') === esVideo(p)).sort((a, b) => (vis(b) ?? -1) - (vis(a) ?? -1) || new Date(b.fecha) - new Date(a.fecha)), max = Math.max(0, ...v.map((p) => vis(p) ?? 0));
+    const que = { '': 'publicaciones', reel: 'vídeos', foto: 'publicaciones con fotos' }[tipoR];
+    return cab('Resultados', filtros()) + avisos() + `<div class="filtro tipos" role="group" aria-label="Filtrar por tipo">${[['', 'Todo'], ['reel', 'Vídeos'], ['foto', 'Fotos']].map(([k, t]) => `<button data-t="${k}" aria-pressed="${tipoR === k}">${t}</button>`).join('')}</div>`
+      + (v.length ? `<dl class="cifras">${[['Visualizaciones', 'visualizaciones'], ['Me gusta', 'me_gusta'], ['Comentarios', 'comentarios'], ['Guardados', 'guardados'], ['Compartidos', 'compartidos']].map(([t, k]) => `<div><dt>${t}</dt><dd>${suma(v, k)}</dd></div>`).join('')}</dl><p class="sv">En Instagram, sumando ${v.length === 1 ? '1 publicación' : `${v.length} ${que}`}. Cada una se mide a diario durante los 8 primeros días.</p>${tipoR ? '' : compara(v)}<h2 class="sub">De más a menos vistas</h2>${v.map((p) => { const n = vis(p), x = datosDe(p.resultados.ig, ['visualizaciones']), y = datosDe(p.resultados.fb); return `<article class="rfila">${mini(p, TIPO[p.tipo] ? `<span class="n">${TIPO[p.tipo]}</span>` : '')}<div><p class="meta"><span>${e(cta(p.cuenta).nombre)}</span><span>${f(p.fecha, { day: 'numeric', month: 'short', year: 'numeric' })}</span></p><h3 class="tit">${titulo(p)}</h3>${typeof n === 'number' ? `<p class="valor">${barra(n, max)}<span><b>${num(n)}</b> ${n === 1 ? 'visualización' : 'visualizaciones'}</span></p>` : '<p class="sv">Sin dato de visualizaciones</p>'}${x.length ? `<p class="meta">${x.map((t) => `<span>${t}</span>`).join('')}</p>` : ''}${y.length ? `<p class="meta"><span>En Facebook: ${y.join(', ')}</span></p>` : ''}</div></article>`; }).join('')}`
+        : `<p class="vacio">${tipoR === 'reel' ? 'Todavía no hay ningún vídeo con datos. Se miden cada tarde desde el día en que salen.' : 'Todavía no hay datos. Se miden cada tarde desde el día en que sale cada publicación.'}</p>`);
+  },
   proximas() {
     const g = {}; todas().filter(PEND).sort((a, b) => new Date(a.fecha) - new Date(b.fecha)).forEach((p) => (g[clave(p.fecha)] ??= []).push(p));
     const sin = C().filter((p) => (!filtro || p.id === filtro) && datos[p.id] && !datos[p.id].fallo && !datos[p.id].publicaciones.some(PEND));
     return cab('Próximas', filtros()) + avisos() + sin.map((c) => `<p class="nota">${e(c.nombre)} ${c.proy && !datos[c.id].negocio?.ficha ? 'aún no tiene los datos del negocio. Ábrela en Cuentas y pulsa Negocio.' : c.proy && !datos[c.id].negocio.ficha.activa ? 'tiene la preparación automática apagada.' : c.proy ? 'no tiene nada programado. Se prepara solo cada mañana.' : 'no tiene nada programado.'}</p>`).join('')
-      + Object.entries(g).map(([d, ps]) => `<section class="dia"><div class="fecha"><b>${+d.slice(8)}</b><span>${f(ps[0].fecha, { weekday: 'long' })}, ${f(ps[0].fecha, { month: 'long' })}</span></div><div>${ps.map((p) => `<article class="fila">${mini(p, TIPO[p.tipo] ? `<span class="n">${TIPO[p.tipo]}</span>` : '')}<div><p class="meta"><span>${e(cta(p.cuenta).nombre)}</span><span>${hora(p.fecha)}</span></p><h2 class="tit">${titulo(p)}</h2><p class="meta">${est(p)}<span>${redes(p)}</span>${p.estado === 'draft' && pasada(p) ? '<span>Su hora ya pasó</span>' : ''}</p></div><div class="acc">${boton(p)}<button class="bot" data-a="ver" data-id="${e(p.id)}" data-c="${p.cuenta}">Ver</button></div></article>`).join('')}</div></section>`).join('');
+      + Object.entries(g).map(([d, ps]) => `<section class="dia"><div class="fecha"><b>${+d.slice(8)}</b><span>${f(ps[0].fecha, { weekday: 'long' })}, ${f(ps[0].fecha, { month: 'long' })}</span></div><div>${ps.map((p) => `<article class="fila">${mini(p, TIPO[p.tipo] ? `<span class="n">${TIPO[p.tipo]}</span>` : '')}<div><p class="meta"><span>${e(cta(p.cuenta).nombre)}</span><span>${hora(p.fecha)}</span></p><h2 class="tit">${titulo(p)}</h2><p class="meta">${est(p)}<span>${redes(p)}</span>${p.pedido ? '<span>Cambio pedido</span>' : ''}${p.estado === 'draft' && pasada(p) ? '<span>Su hora ya pasó</span>' : ''}</p></div><div class="acc">${boton(p)}<button class="bot" data-a="ver" data-id="${e(p.id)}" data-c="${p.cuenta}">${editable(p) ? 'Ver y cambiar' : 'Ver'}</button></div></article>`).join('')}</div></section>`).join('');
   },
   publicadas() {
     const l = todas().filter((p) => !PEND(p)).sort((a, b) => new Date(b.fecha) - new Date(a.fecha)), m = C().some((p) => (!filtro || p.id === filtro) && hayMas(p));
-    return cab('Publicadas', filtros()) + avisos() + (l.length ? `<div class="rejilla">${l.map((p) => `<article>${mini(p, TIPO[p.tipo] ? `<span class="n">${TIPO[p.tipo]}</span>` : p.fotos.length > 1 ? `<span class="n">${p.fotos.length} fotos</span>` : '')}<p class="meta" style="margin-top:10px"><span>${e(cta(p.cuenta).nombre)}</span></p><h2 class="tit">${titulo(p)}</h2><p class="meta">${f(p.fecha, { day: 'numeric', month: 'short', year: 'numeric' })}, ${hora(p.fecha)}</p><p class="meta">${enlaces(p)}</p></article>`).join('')}</div>` : '<p class="vacio">No hay publicaciones que mostrar.</p>')
+    return cab('Publicadas', filtros()) + avisos() + (l.length ? `<div class="rejilla">${l.map((p) => `<article>${mini(p, TIPO[p.tipo] ? `<span class="n">${TIPO[p.tipo]}</span>` : p.fotos.length > 1 ? `<span class="n">${p.fotos.length} fotos</span>` : '')}<p class="meta" style="margin-top:10px"><span>${e(cta(p.cuenta).nombre)}</span></p><h2 class="tit">${titulo(p)}</h2><p class="meta">${f(p.fecha, { day: 'numeric', month: 'short', year: 'numeric' })}, ${hora(p.fecha)}</p>${typeof vis(p) === 'number' ? `<p class="meta">${plural(vis(p), ...NOMBRE.visualizaciones)}</p>` : ''}<p class="meta">${enlaces(p)}</p></article>`).join('')}</div>` : '<p class="vacio">No hay publicaciones que mostrar.</p>')
       + (m ? '<button class="bot mas" data-a="mas">Ver más antiguas</button>' : '');
   },
   cuentas() {
@@ -241,14 +263,19 @@ $('#alta').addEventListener('change', async (ev) => {
 });
 function entrada() { datos = {}; vista = 'proximas'; filtro = ''; $('#v').textContent = ''; $('#app').hidden = true; $('#entrada').hidden = false; for (const d of document.querySelectorAll('dialog[open]')) d.close(); $('#seguir').hidden = !sessionStorage.getItem(KV); }
 function ficha(p) {
-  const d = $('#ficha'), l = enlaces(p), ed = editable(p), fotos = p.fotos.map(web).filter(Boolean);
-  const suya = cta(p.cuenta).proy && p.estado === 'draft';
-  d.innerHTML = `<div class="dentro"><div class="arriba"><p class="meta"><b style="color:var(--tinta)">${e(cta(p.cuenta).nombre)}</b>${est(p)}</p><button class="x" data-a="cerrar" aria-label="Cerrar">×</button></div>${video(p) ? `<video class="clip" src="${video(p)}" poster="${fotos[0]}" controls playsinline preload="metadata" aria-label="Vídeo"></video>` : fotos.length ? `<div class="pase" tabindex="0" aria-label="Fotos">${fotos.map((x, i) => `<img src="${x}" alt="Foto ${i + 1} de ${fotos.length}">`).join('')}</div>` : ''}<p class="sv">${p.estado === 'published' ? 'Salió el' : p.estado === 'approved' ? 'Saldrá el' : 'Prevista para el'} ${f(p.fecha, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })} a las ${hora(p.fecha)} (hora de España), en ${redes(p)}.</p>${ed ? `${p.estado === 'draft' && pasada(p) ? '<p class="nota" style="margin:0">Su hora ya pasó. Elige otra para poder aprobarla.</p>' : ''}${boton(p) ? `<div class="acc">${boton(p)}</div>` : ''}${horas(p)}` : ''}${p.estado === 'failed' ? '<p class="sv">No se repite sola, por si llegó a salir en alguna red. Míralo antes en Instagram y Facebook.</p>' : ''}${p.error && p.estado !== 'published' ? `<p class="nota" style="margin:0">Último error: ${e(p.error)}</p>` : ''}${l ? `<p class="meta">${l}</p>` : ''}${suya ? `<form class="redacta" ${ids(p)}><label>Texto<textarea name="texto" rows="12" maxlength="2200" required>${e(p.texto)}</textarea></label><div class="acc"><button class="bot" ${ids(p)}>Guardar texto</button><button type="button" class="bot" data-a="descartar" ${ids(p)}>Descartar</button></div></form>` : `<p class="texto">${e(p.texto)}</p>`}</div>`;
+  const d = $('#ficha'), dejado = d.open && $('#ficha [name=pedido]')?.value, l = enlaces(p), // lo escrito y no pedido no se pierde al guardar otra cosa
+    ed = editable(p), fotos = p.fotos.map(web).filter(Boolean);
+  const propia = !cta(p.cuenta).proy, suya = p.estado === 'draft' || (propia && p.estado === 'approved'), que = p.tipo === 'reel' ? 'el vídeo' : p.fotos.length > 1 ? 'las imágenes' : 'la imagen';
+  const pide = !propia || !ed ? '' : p.pedido ? `<section class="res"><h3>Cambio pedido</h3><p class="texto">${e(p.pedido)}</p><p class="sv">Se prepara cada día a las 12:00, hora de España. Después verás aquí la versión nueva para aprobarla. Si la apruebas ahora, saldrá sin el cambio.</p><div class="acc"><button class="bot" data-a="anular" ${ids(p)}>Anular el pedido</button></div></section>`
+    : `<form class="redacta pide" ${ids(p)}><label>¿Quieres cambiar ${que}?<textarea name="pedido" rows="3" maxlength="600" placeholder="Por ejemplo: pon otra foto en la portada"></textarea></label><p class="sv">Claude prepara la versión nueva a las 12:00, hora de España.${p.estado === 'approved' ? ' Mientras tanto queda en borrador y no sale.' : ''} Tendrás que aprobarla.</p><div class="acc"><button class="bot" ${ids(p)}>Pedir el cambio</button></div></form>`;
+  d.innerHTML = `<div class="dentro"><div class="arriba"><p class="meta"><b style="color:var(--tinta)">${e(cta(p.cuenta).nombre)}</b>${est(p)}</p><button class="x" data-a="cerrar" aria-label="Cerrar">×</button></div>${video(p) ? `<video class="clip" src="${video(p)}" poster="${fotos[0]}" controls playsinline preload="metadata" aria-label="Vídeo"></video>` : fotos.length ? `<div class="pase" tabindex="0" aria-label="Fotos">${fotos.map((x, i) => `<img src="${x}" alt="Foto ${i + 1} de ${fotos.length}">`).join('')}</div>` : ''}<p class="sv">${p.estado === 'published' ? 'Salió el' : p.estado === 'approved' ? 'Saldrá el' : 'Prevista para el'} ${f(p.fecha, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })} a las ${hora(p.fecha)} (hora de España), en ${redes(p)}.</p>${ed ? `${p.estado === 'draft' && pasada(p) ? '<p class="nota" style="margin:0">Su hora ya pasó. Elige otra para poder aprobarla.</p>' : ''}${boton(p) ? `<div class="acc">${boton(p)}</div>` : ''}${horas(p)}` : ''}${p.estado === 'failed' ? '<p class="sv">No se repite sola, por si llegó a salir en alguna red. Míralo antes en Instagram y Facebook.</p>' : ''}${p.error && p.estado !== 'published' ? `<p class="nota" style="margin:0">Último error: ${e(p.error)}</p>` : ''}${l ? `<p class="meta">${l}</p>` : ''}${bloqueR(p)}${suya ? `<form class="redacta" ${ids(p)}><label>Texto<textarea name="texto" rows="12" maxlength="2200" required>${e(p.texto)}</textarea></label><div class="acc"><button class="bot" ${ids(p)}>${p.estado === 'approved' ? 'Guardar y mantener aprobada' : 'Guardar texto'}</button>${p.estado === 'draft' ? `<button type="button" class="bot" data-a="descartar" ${ids(p)}>Descartar</button>` : ''}</div></form>${pide}` : `<p class="texto">${e(p.texto)}</p>`}</div>`;
+  if (dejado) $('#ficha [name=pedido]')?.setRangeText(dejado);
   if (!d.open) { d.showModal(); d.scrollTop = 0; }
 }
 document.addEventListener('click', (ev) => {
   const b = ev.target.closest('button'); if (!b) { if (ev.target.tagName === 'DIALOG') ev.target.close(); return; }
   if (b.dataset.v) { vista = b.dataset.v; pinta(); scrollTo(0, 0); return; }
+  if ('t' in b.dataset) { tipoR = b.dataset.t; pinta(); return; }
   if ('f' in b.dataset) { filtro = b.dataset.f; pinta(); return; }
   const a = b.dataset.a;
   if (a === 'ver') { const p = datos[b.dataset.c]?.publicaciones.find((x) => x.id === b.dataset.id); if (p) ficha({ ...p, cuenta: b.dataset.c }); }
@@ -261,12 +288,14 @@ document.addEventListener('click', (ev) => {
   if (a === 'negocio') negocio(b.dataset.c);
   if (a === 'quitar-foto') { b.disabled = true; fotos(b.dataset.c, () => pide(cta(b.dataset.c), '', { accion: 'quitar_foto', foto: +b.dataset.foto })).catch(() => toast('No se ha podido quitar la foto. Prueba otra vez.')); }
   if (a === 'descartar') { if (b.dataset.si) cambia(b, a); else { b.dataset.si = 1; b.textContent = 'Sí, descartar'; } }
-  if (a === 'aprobar' || a === 'pausar') { if (a === 'aprobar' && sinGuardar()) toast('Has cambiado el texto. Guárdalo antes de aprobar.'); else cambia(b, a); }
+  if (a === 'aprobar' || a === 'pausar') { if (sinGuardar()) toast(`Has cambiado el texto. Guárdalo antes de ${a}.`); else if (sinGuardar('pedido')) toast('Has escrito un cambio. Pídelo o bórralo antes.'); else cambia(b, a); }
+  if (a === 'anular') { if (sinGuardar()) toast('Has cambiado el texto. Guárdalo primero.'); else cambia(b, 'pedir', ''); }
   if (a === 'actualizar') { b.disabled = true; b.textContent = 'Actualizando…'; carga(); }
   if (a === 'salir') { for (const p of P) if (ses[p.id]) fetch(`${p.url}/auth/v1/logout?scope=local`, { method: 'POST', headers: { apikey: p.anon, Authorization: `Bearer ${ses[p.id].t}` } }).catch(() => {}); ses = {}; localStorage.removeItem(K); entrada(); }
 });
 $('#ficha').addEventListener('submit', (ev) => {
   ev.preventDefault();
+  if (ev.target.classList.contains('pide')) { const t = ev.target.pedido.value.trim(); return !t ? toast('Escribe qué quieres cambiar.') : sinGuardar() ? toast('Has cambiado el texto. Guárdalo primero.') : cambia(ev.target.querySelector('button'), 'pedir', t); }
   if (ev.target.classList.contains('redacta')) { const t = ev.target.texto.value.trim(); return t ? cambia(ev.target.querySelector('button'), 'texto', t) : toast('Escribe el texto.'); }
   if (sinGuardar()) return toast('Has cambiado el texto. Guárdalo primero.'); const d = new FormData(ev.target), nueva = deMadrid(d.get('dia'), +d.get('hora')), p = datos[ev.target.dataset.c]?.publicaciones.find((x) => x.id === ev.target.dataset.id);
   if (!nueva) return toast('Esa hora no existe ese día por el cambio de hora. Elige otra.');
