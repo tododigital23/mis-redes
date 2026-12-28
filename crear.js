@@ -1,0 +1,245 @@
+'use strict';
+// Crear: subes fotos y vídeos, la app enseña varias propuestas ya montadas (o las prepara la IA), eliges, retocas y publicas.
+// El vídeo se hace en este mismo navegador. A internet solo sale el resultado al publicar y, si pides ayuda a la IA, copias pequeñas de las fotos.
+const W = 1080, H = 1920, FPS = 30, MAX_F = 10, MB = 1e6;
+const ESTILOS = { limpio: 'Limpio', cartel: 'Cartel', revista: 'Revista', marco: 'Marco', papel: 'Papel', franja: 'Franja' };
+const MOVER = { acercar: 'Acercar', alejar: 'Alejar', lado: 'De lado', quieto: 'Quieta' }, PASOS = { fundido: 'Fundido', desliza: 'Deslizar', cortina: 'Cortina', corte: 'Corte' }, RITMO = { 2: 'Rápido', 3: 'Normal', 4.5: 'Tranquilo' };
+const VER = { c: 'Centro', a: 'Arriba o izquierda', b: 'Abajo o derecha', todo: 'Entera' }, RIA = { rapido: 2, normal: 3, tranquilo: 4.5 };
+// g = guion (escenas, frase final y texto). Las propuestas de la app comparten guion; cada una de la IA trae el suyo
+const nuevoEd = () => ({ cuenta: '', medios: [], base: { esc: [], cierre: '', texto: '' }, ops: [], sel: 0, vuelta: 0, idea: '', ia: false, sonido: true, cuando: 'ya', dia: clave(Date.now() + 864e5), hora: 16 });
+let ed = null, op = null, tocando = 0, tVista = 0, haciendo = false, bucle = 0, turno = 0;
+const cuentasT = () => C().filter((c) => c.tt), act = () => ed.ops[ed.sel], hayIA = () => !!datos[centro()?.id]?.ia;
+const usados = (c) => (datos[c]?.publicaciones || []).filter((p) => p.estilo).sort((a, b) => new Date(b.fecha) - new Date(a.fecha)).map((p) => p.estilo);
+
+// ---------- propuestas de la app ----------
+const PALETA = ['#1f4e5f', '#7a2e1d', '#2f4a2b', '#f2b632', '#3b2f63', '#b8432f'];
+// El color más vivo de las fotos, oscurecido para que el texto se lea encima
+function colorDe(m) {
+  const { width: w, height: h } = m.fondo, d = m.fondo.getContext('2d').getImageData(0, 0, w, h).data; let mejor = 0, c = null;
+  for (let i = 0; i < d.length; i += 4) { const [r, g, b] = [d[i], d[i + 1], d[i + 2]], M = Math.max(r, g, b), s = M - Math.min(r, g, b); if (s > mejor && M > 60) { mejor = s; c = [r, g, b]; } }
+  if (mejor < 50) return null; const k = Math.min(1, 125 / Math.max(...c)); return `#${c.map((x) => Math.round(x * k).toString(16).padStart(2, '0')).join('')}`;
+}
+// Cada propuesta empieza por otra imagen, pero los textos son los mismos: lo que escribes en una sale en todas
+const guion = (esc) => ({ esc, get cierre() { return ed.base.cierre; }, set cierre(v) { ed.base.cierre = v; }, get texto() { return ed.base.texto; }, set texto(v) { ed.base.texto = v; } });
+const gira1 = (n) => { const l = ed.base.esc, k = ed.orden || !l.length ? 0 : n % l.length; return guion([...l.slice(k), ...l.slice(0, k)]); };
+function propon() {
+  if (!ed) return; const u = usados(ed.cuenta), n = ed.vuelta, l = Object.keys(ESTILOS), v = (x) => (u.indexOf(x) < 0 ? 99 : u.indexOf(x)), orden = [...l].sort((a, b) => v(b) - v(a)); // primero, lo que hace más que no usa
+  const colores = [...new Set([...ed.medios.map(colorDe).filter(Boolean), ...PALETA])], gira = (o, i) => Object.keys(o)[(i + n) % Object.keys(o).length], antes = act();
+  const mias = [0, 1, 2, 3].map((i) => ({ g: gira1(i + n), estilo: orden[(i + n * 4) % 6], mover: gira(MOVER, i), paso: gira(PASOS, i + (n >> 1)), ritmo: [2, 3, 2, 4.5][(i + n) % 4], color: colores[(i + n * 2) % colores.length] }));
+  const m = ed.medios[0], tal = ed.medios.length === 1 && m.v && m.archivo.type === 'video/mp4' && m.archivo.size <= 50 * MB ? [{ g: gira1(0), tal: true, estilo: '' }] : [];
+  ed.ops = [...ed.ops.filter((o) => o.ia), ...mias, ...tal]; ed.sel = antes?.ia ? Math.max(0, ed.ops.indexOf(antes)) : ed.ops.findIndex((o) => !o.ia);
+}
+const nombreOp = (o) => o.nombre || (o.tal ? 'Tal cual' : ESTILOS[o.estilo]), detalle = (o) => (o.tal ? 'Tu vídeo sin cambios' : `${o.ia ? `${ESTILOS[o.estilo]}, ` : ''}${RITMO[o.ritmo].toLowerCase()}`);
+
+// ---------- dibujo. Cada fotograma depende solo del instante ----------
+const suave = (x) => { const t = Math.min(1, Math.max(0, x)); return 1 - (1 - t) ** 3; };
+const claro = (c) => { const [r, g, b] = [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16)); return r * .299 + g * .587 + b * .114 > 150; };
+// En las miniaturas, los vídeos se ven como un folioscopio de pocos fotogramas
+const imagen = (m, s, mini) => (!m.v ? m.img : mini ? m.cuadros[Math.min(m.cuadros.length - 1, Math.round(s / m.dura * (m.cuadros.length - 1)))] : m.v);
+function foto(x, f, a, o, w, h, k, u, mini) {
+  const m = f.m, i = imagen(m, f.ini + u, mini), iw = i.videoWidth || i.width, ih = i.videoHeight || i.height, mv = m.v ? 'quieto' : op.mover, z = f.ver === 'todo' ? 1 : mv === 'acercar' ? 1 + .12 * k : mv === 'alejar' ? 1.12 - .12 * k : mv === 'lado' ? 1.14 : 1;
+  x.save(); x.beginPath(); x.rect(a, o, w, h); x.clip();
+  const cubre = (im, wi, hi, s, px, py) => { const e0 = Math.max(w / wi, h / hi) * s; x.drawImage(im, a + (w - wi * e0) * px, o + (h - hi * e0) * py, wi * e0, hi * e0); };
+  if (f.ver === 'todo') { cubre(m.fondo, m.fondo.width, m.fondo.height, 1.1, .5, .5); x.fillStyle = '#0006'; x.fillRect(a, o, w, h); const e1 = Math.min(w / iw, h / ih); x.drawImage(i, a + (w - iw * e1) / 2, o + (h - ih * e1) / 2, iw * e1, ih * e1); } else {
+    const q = f.ver === 'a' ? 0 : f.ver === 'b' ? 1 : .5; cubre(i, iw, ih, z, mv === 'lado' ? Math.min(1, Math.max(0, q + (k - .5) * .3)) : q, q);
+  }
+  x.restore();
+}
+// Parte el texto en líneas y baja la letra hasta que quepa
+function lineas(x, t, letra, w, h, tam, min = 44) {
+  for (let s = tam; ; s -= 4) {
+    x.font = letra(s); const l = []; let y = '';
+    for (const p of t.split(/\s+/)) { if (y && x.measureText(`${y} ${p}`).width > w) { l.push(y); y = p; } else y = y ? `${y} ${p}` : p; } l.push(y);
+    if (s <= min || (l.length * s * 1.15 <= h && l.every((q) => x.measureText(q).width <= w))) return { l, s, alto: l.length * s * 1.15 };
+  }
+}
+const SANS = '"Segoe UI",system-ui,-apple-system,Roboto,Helvetica,Arial,sans-serif', SERIF = 'Georgia,"Times New Roman",serif';
+const L = { limpio: (s) => `800 ${s}px ${SANS}`, cartel: (s) => `900 ${s}px ${SANS}`, revista: (s) => `700 ${s}px ${SERIF}`, marco: (s) => `800 ${s}px ${SANS}`, papel: (s) => `italic 700 ${s}px ${SERIF}`, franja: (s) => `900 ${s}px ${SANS}` };
+// Zona segura de TikTok: los botones tapan la derecha y el texto de la publicación, la parte de abajo
+const X0 = 80, ANCHO = 820;
+function escribe(x, t, v, color, { y, alto, tam, centro: ce, caja: cj, abajo, medio = ce }) {
+  t = (t || '').trim(); if (!t) return; const est = op.estilo, r = lineas(x, est === 'cartel' ? t.toLocaleUpperCase('es') : t, L[est], ANCHO, alto, tam), y0 = abajo ? y + alto - r.alto : medio ? y + (alto - r.alto) / 2 : y;
+  x.save(); x.globalAlpha *= v; x.translate(0, (1 - v) * 50); x.textBaseline = 'middle'; x.textAlign = ce ? 'center' : 'left'; const px = ce ? X0 + ANCHO / 2 : X0;
+  r.l.forEach((q, i) => { const cy = y0 + (i + .5) * r.s * 1.15; if (cj) { const w = x.measureText(q).width + 48; x.fillStyle = cj; x.fillRect(ce ? px - w / 2 : px - 24, cy - r.s * .58, w, r.s * 1.16); } x.fillStyle = color; x.fillText(q, px, cy); }); x.restore();
+}
+function escena(x, i, t, dur, mini) {
+  const f = op.g.esc[i], k = Math.min(1, t / dur), v = i ? suave((t - .25) / .45) : 1, c = op.color, sobre = claro(c) ? '#14181b' : '#fff', S = op.estilo, tx = f?.texto.trim(), F = (a, o, w, h) => foto(x, f, a, o, w, h, k, t, mini);
+  if (!f) { x.fillStyle = c; x.fillRect(0, 0, W, H); x.save(); x.fillStyle = sobre; x.globalAlpha *= .14; x.beginPath(); x.arc(W * .9, H * .14, 260 + 30 * k, 0, 7); x.fill(); x.beginPath(); x.arc(0, H * .86, 340 + 30 * k, 0, 7); x.fill(); x.restore(); return escribe(x, op.g.cierre, v, sobre, { y: 420, alto: 900, tam: S === 'cartel' ? 150 : 118, centro: S !== 'revista' && S !== 'limpio', medio: 1 }); }
+  if (S === 'limpio') { F(0, 0, W, H); if (tx) { const g = x.createLinearGradient(0, 700, 0, H); g.addColorStop(0, '#0000'); g.addColorStop(.6, '#000b'); g.addColorStop(1, '#000d'); x.fillStyle = g; x.fillRect(0, 700, W, H - 700); } escribe(x, tx, v, '#fff', { y: 900, alto: 560, tam: 104, abajo: 1 }); }
+  if (S === 'cartel') { F(0, 0, W, H); if (tx) { x.fillStyle = '#0005'; x.fillRect(0, 0, W, H); } escribe(x, tx, v, sobre, { y: 460, alto: 820, tam: 136, centro: 1, caja: c }); }
+  if (S === 'revista') { x.fillStyle = '#f5f1e8'; x.fillRect(0, 0, W, H); F(0, 0, W, tx ? 1060 : H); if (tx) { x.fillStyle = c; x.fillRect(X0, 1110, 150 * v, 10); } escribe(x, tx, v, '#1b1a17', { y: 1145, alto: 340, tam: 96 }); }
+  if (S === 'marco') { x.fillStyle = c; x.fillRect(0, 0, W, H); const h = tx ? 1000 : 1240; x.fillStyle = '#fff'; x.fillRect(80, 200, 920, h + 40); F(100, 220, 880, h); escribe(x, tx, v, sobre, { y: 1280, alto: 230, tam: 92 }); }
+  if (S === 'papel') { x.fillStyle = '#ece4d4'; x.fillRect(0, 0, W, H); x.save(); x.translate(W / 2, 760); x.rotate((i % 2 ? 1 : -1) * .035); x.shadowColor = '#0005'; x.shadowBlur = 50; x.shadowOffsetY = 20; x.fillStyle = '#fff'; x.fillRect(-440, -540, 880, 1080); x.shadowColor = 'transparent'; F(-400, -500, 800, 930); x.fillStyle = c; x.globalAlpha *= .75; x.fillRect(-120, -575, 240, 70); x.restore(); escribe(x, tx, v, '#2a251d', { y: 1340, alto: 200, tam: 88, centro: 1 }); }
+  if (S === 'franja') { F(0, 0, W, H); if (tx) { x.save(); x.fillStyle = c; x.translate(-(1 - v) * W, 0); x.beginPath(); x.moveTo(0, 1010); x.lineTo(W, 930); x.lineTo(W, 1440); x.lineTo(0, 1520); x.fill(); x.restore(); } escribe(x, tx, v, sobre, { y: 1055, alto: 350, tam: 104, medio: 1 }); }
+}
+// Una foto dura lo que marca el ritmo, o más si su texto necesita más para leerse. Un vídeo dura el trozo elegido
+const lee = (t) => (t.trim() ? 1.1 + t.trim().split(/\s+/).length * .3 : 0), trozo = (f) => Math.max(.5, Math.min(f.dura, f.m.dura - f.ini));
+function tiempos(o) {
+  const l = o.g.esc.map((f) => (f.m.v ? trozo(f) : Math.max(o.ritmo, lee(f.texto)))); if (o.g.cierre.trim()) l.push(Math.max(o.ritmo, lee(o.g.cierre))); const s = l.reduce((a, b) => a + b, 0), hay = o.g.esc.some((f) => f.m.v); return s && s < 3 && !hay ? l.map((x) => x * 3 / s) : l;
+}
+const total = (o) => tiempos(o).reduce((a, b) => a + b, 0);
+const donde = (o, t) => { const T = tiempos(o); let i = 0, a = 0; while (i < T.length - 1 && t >= a + T[i]) a += T[i++]; return { T, i, a, u: t - a }; };
+const aux = {};
+function dibuja(x, t, o, mini) {
+  op = o; const { T, i, u } = donde(o, t), p = o.paso === 'corte' ? 1 : suave(u / .5), K = x.canvas.width / W, limpia = (y) => { y.setTransform(K, 0, 0, K, 0, 0); y.globalAlpha = 1; };
+  limpia(x); if (!T.length) { x.fillStyle = '#222'; x.fillRect(0, 0, W, H); return; }
+  if (!i || p >= 1) return escena(x, i, u, T[i], mini);
+  escena(x, i - 1, T[i - 1], T[i - 1], mini); limpia(x);
+  const n = x.canvas.width; if (!aux[n]) { aux[n] = document.createElement('canvas'); aux[n].width = n; aux[n].height = x.canvas.height; } const y = aux[n].getContext('2d'); limpia(y); escena(y, i, u, T[i], mini);
+  if (o.paso === 'fundido') { x.globalAlpha = p; x.drawImage(aux[n], 0, 0, W, H); x.globalAlpha = 1; } else if (o.paso === 'desliza') x.drawImage(aux[n], W * (1 - p), 0, W, H); else { x.save(); x.beginPath(); x.rect(0, H * (1 - p), W, H * p); x.clip(); x.drawImage(aux[n], 0, 0, W, H); x.restore(); }
+}
+
+// ---------- leer fotos y vídeos ----------
+const lienzoDe = (i, wi, hi, max) => { const k = Math.min(1, max / Math.max(wi, hi)), c = document.createElement('canvas'); c.width = Math.max(1, Math.round(wi * k)); c.height = Math.max(1, Math.round(hi * k)); const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.imageSmoothingQuality = 'high'; x.drawImage(i, 0, 0, c.width, c.height); return c; };
+const salta = (v, t) => new Promise((ok) => { if (Math.abs(v.currentTime - t) < .002 && v.readyState > 1 && !v.seeking) return ok(); const fin = () => { clearTimeout(z); v.removeEventListener('seeked', fin); ok(); }, z = setTimeout(fin, 3000); v.addEventListener('seeked', fin); v.currentTime = t; });
+async function leeMedio(a) {
+  if (!a.type.startsWith('video/')) { const i = await createImageBitmap(a), o = { img: lienzoDe(i, i.width, i.height, 2160), fondo: lienzoDe(i, i.width, i.height, 24), mini: lienzoDe(i, i.width, i.height, 200).toDataURL('image/jpeg', .8) }; i.close(); return o; }
+  if (a.size > 200 * MB) throw new Error('grande');
+  const v = document.createElement('video'), url = URL.createObjectURL(a); v.muted = true; v.playsInline = true; v.preload = 'auto'; v.src = url;
+  try {
+    await new Promise((ok, mal) => { v.onloadeddata = ok; v.onerror = () => mal(new Error('video')); setTimeout(() => mal(new Error('video')), 15000); });
+    if (!v.videoWidth || !Number.isFinite(v.duration) || v.duration < .5) throw new Error('video');
+    const n = Math.min(10, Math.max(3, Math.ceil(v.duration))), cuadros = []; for (let i = 0; i < n; i++) { await salta(v, Math.min(v.duration - .05, v.duration * i / (n - 1))); cuadros.push(lienzoDe(v, v.videoWidth, v.videoHeight, 640)); } await salta(v, 0);
+    const c = cuadros[n >> 1]; return { v, url, archivo: a, dura: v.duration, cuadros, fondo: lienzoDe(c, c.width, c.height, 24), mini: lienzoDe(c, c.width, c.height, 200).toDataURL('image/jpeg', .8) };
+  } catch (x) { URL.revokeObjectURL(url); throw x; }
+}
+const escenaDe = (m, solo) => ({ m, texto: '', ver: m.v && m.v.videoWidth > m.v.videoHeight ? 'todo' : 'c', ini: 0, dura: m.v ? Math.min(m.dura, solo ? 15 : 5) : 0 });
+const guiones = () => [ed.base, ...ed.ops.filter((o) => o.ia).map((o) => o.g)];
+
+// ---------- hacer el MP4 ----------
+const carga1 = (src) => new Promise((ok, mal) => { const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = () => mal(new Error('mp4')); document.head.append(s); });
+// El sonido de los vídeos elegidos, en su sitio. Si alguno no se puede leer, ese trozo va en silencio
+async function sonidoDe(o) {
+  const T = tiempos(o), s = T.reduce((a, b) => a + b, 0), l = o.g.esc.map((f, i) => ({ f, t: T.slice(0, i).reduce((a, b) => a + b, 0), d: T[i] })).filter((y) => y.f.m.v); if (!ed.sonido || !l.length || !window.AudioEncoder) return null;
+  const cfg = { codec: 'mp4a.40.2', sampleRate: 48000, numberOfChannels: 2, bitrate: 128000 }; if (!(await AudioEncoder.isConfigSupported(cfg).catch(() => ({}))).supported) return null;
+  const mesa = new OfflineAudioContext(2, Math.ceil(s * 48000), 48000); let hay = false;
+  for (const { f, t, d } of l) try { const b = await mesa.decodeAudioData(await f.m.archivo.arrayBuffer()), n = mesa.createBufferSource(), g = mesa.createGain(); n.buffer = b; g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(1, t + .04); g.gain.setValueAtTime(1, Math.max(t + .04, t + d - .08)); g.gain.linearRampToValueAtTime(0, t + d); n.connect(g).connect(mesa.destination); n.start(t, f.ini, d); hay = true; } catch { /* vídeo sin sonido o en un formato que el navegador no lee */ }
+  return hay ? { cfg, pcm: await mesa.startRendering() } : null;
+}
+async function haceVideo(o, aviso) {
+  if (!window.VideoEncoder) throw new Error('navegador'); if (!window.Mp4Muxer) await carga1('mp4.js');
+  const s = total(o), n = Math.round(s * FPS), bitrate = Math.min(6e6, Math.floor(44 * MB * 8 / s)); let config = null, mal = null;
+  for (const codec of ['avc1.640028', 'avc1.4d0028', 'avc1.42e028']) { const c = { codec, width: W, height: H, framerate: FPS, bitrate }; if ((await VideoEncoder.isConfigSupported(c).catch(() => ({}))).supported) { config = c; break; } }
+  if (!config) throw new Error('navegador');
+  const son = await sonidoDe(o).catch(() => null), destino = new Mp4Muxer.ArrayBufferTarget(), mux = new Mp4Muxer.Muxer({ target: destino, video: { codec: 'avc', width: W, height: H, frameRate: FPS }, audio: { codec: 'aac', sampleRate: 48000, numberOfChannels: 2 }, fastStart: 'in-memory' });
+  const enc = new VideoEncoder({ output: (c, m) => mux.addVideoChunk(c, m), error: (x) => { mal = x; } }); enc.configure(config);
+  const lienzo = document.createElement('canvas'); lienzo.width = W; lienzo.height = H; const x = lienzo.getContext('2d', { alpha: false }), pon = async (t) => { const d = donde(o, t), f = o.g.esc[d.i]; if (f?.m.v) await salta(f.m.v, Math.min(f.m.dura - .03, f.ini + d.u)); dibuja(x, t, o); };
+  for (let i = 0; i < n; i++) {
+    if (mal) throw mal; await pon(i / FPS); const f = new VideoFrame(lienzo, { timestamp: Math.round(i * 1e6 / FPS), duration: Math.round(1e6 / FPS) }); enc.encode(f, { keyFrame: i % 60 === 0 }); f.close();
+    while (enc.encodeQueueSize > 6) await new Promise((r) => setTimeout(r, 4)); if (i % 10 === 0) { aviso(i / n); await new Promise((r) => setTimeout(r)); }
+  }
+  await enc.flush(); enc.close(); if (mal) throw mal;
+  if (son) {
+    const a = new AudioEncoder({ output: (c, m) => mux.addAudioChunk(c, m), error: (y) => { mal = y; } }), [iz, de] = [son.pcm.getChannelData(0), son.pcm.getChannelData(1)]; a.configure(son.cfg);
+    for (let i = 0; i < iz.length; i += 4800) { const k = Math.min(4800, iz.length - i), d = new Float32Array(k * 2); d.set(iz.subarray(i, i + k)); d.set(de.subarray(i, i + k), k); const q = new AudioData({ format: 'f32-planar', sampleRate: 48000, numberOfFrames: k, numberOfChannels: 2, timestamp: Math.round(i / 48000 * 1e6), data: d }); a.encode(q); q.close(); }
+    await a.flush(); a.close(); if (mal) throw mal;
+  } else { // pista en silencio: algunos reproductores y redes rechazan un vídeo sin ella
+    const mudo = new Uint8Array([0x21, 0x00, 0x49, 0x90, 0x02, 0x19, 0x00, 0x23, 0x80]), meta = { decoderConfig: { codec: 'mp4a.40.2', sampleRate: 48000, numberOfChannels: 2, description: new Uint8Array([0x11, 0x90]) } };
+    for (let i = 0, d = 1024 / 48000 * 1e6; i * d < s * 1e6; i++) mux.addAudioChunkRaw(mudo, 'key', Math.round(i * d), Math.round(d), i ? undefined : meta);
+  }
+  mux.finalize(); await pon(Math.min(1, s / 2));
+  return { video: new Blob([destino.buffer], { type: 'video/mp4' }), portada: await new Promise((r) => lienzo.toBlob(r, 'image/jpeg', .86)), mudo: !son && ed.sonido && o.g.esc.some((f) => f.m.v) };
+}
+async function talCual() { const m = ed.medios[0]; await salta(m.v, Math.min(1, m.dura / 2)); return { video: m.archivo, portada: await new Promise((r) => lienzoDe(m.v, m.v.videoWidth, m.v.videoHeight, 1920).toBlob(r, 'image/jpeg', .86)) }; }
+
+// ---------- la IA ----------
+async function pideIA() {
+  if (haciendo) return; const c = cta(ed.cuenta); if (!ed.medios.length) return toast('Primero añade fotos o vídeos.'); if (!hayIA()) return altaIA(); if (!c.datos && !ed.idea.trim()) { toast(NOT.sin_datos); return altaDatos(c); }
+  haciendo = true; para(); $('#editor').inert = true; const di = (t) => { const x = $('#ia-aviso'); if (x) x.textContent = t; }; di('La IA está mirando tus imágenes y preparando tres vídeos. Tarda hasta un minuto…');
+  try {
+    const b64 = (k) => lienzoDe(k, k.width, k.height, 640).toDataURL('image/jpeg', .75).split(',')[1], n = ed.medios.length;
+    const r = (await pide(c, '', { accion: 'ia', idea: ed.idea.trim(), medios: ed.medios.map((m) => (m.v ? { tipo: 'video', dura: m.dura, img: [m.cuadros[0], m.cuadros[m.cuadros.length >> 1]].map(b64) } : { tipo: 'foto', img: [b64(m.img)] })) })).propuestas;
+    const nuevas = r.map((p) => ({ ia: true, nombre: p.nombre, estilo: p.estilo, mover: p.mover, paso: p.paso, ritmo: RIA[p.ritmo], color: p.color, g: { esc: p.escenas.map((x) => ({ ...escenaDe(ed.medios[x.medio], n === 1), texto: x.texto })), cierre: p.cierre, texto: p.publicacion } }));
+    ed.ops = [...nuevas, ...ed.ops.filter((o) => !o.ia)]; ed.sel = 0; tVista = 0; haciendo = false; repinta(); $('#paso3').scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion:reduce)').matches ? 'auto' : 'smooth' }); toast('Listo: tres vídeos para elegir. Revisa los datos antes de publicar.');
+  } catch (x) { di(''); if (x.message === 'ia_falta') { datos[centro().id].ia = false; altaIA(); } else malT(x, 'No se ha podido usar la IA. Prueba otra vez.'); } finally { haciendo = false; const q = $('#editor'); if (q) q.inert = false; }
+}
+
+// ---------- pantalla ----------
+const chips = (k, o, v) => `<div class="filtro chips" role="group">${Object.entries(o).map(([x, t]) => `<button type="button" data-e="${k}" data-x="${x}" aria-pressed="${String(v) === x}">${t}</button>`).join('')}</div>`;
+const tira = () => act().g.esc.map((f, i, l) => { const q = f.m.v ? 'vídeo' : 'foto'; return `<li class="ef"><img src="${f.m.mini}" alt=""><div><label><span class="sv">Texto sobre ${f.m.v ? 'el vídeo' : 'la foto'} ${i + 1} (opcional)</span><textarea rows="2" maxlength="90" data-t1="${i}">${e(f.texto)}</textarea></label>${f.m.v ? `<div class="dos2"><label><span class="sv">Empieza en (s)</span><input type="number" min="0" max="${Math.floor(f.m.dura)}" step="0.5" value="${f.ini}" data-ini="${i}"></label><label><span class="sv">Dura (s)</span><input type="number" min="1" max="60" step="0.5" value="${+trozo(f).toFixed(1)}" data-dura="${i}"></label></div>` : ''}<label><span class="sv">Parte que se ve</span><select data-ver="${i}">${Object.entries(VER).map(([k, t]) => `<option value="${k}" ${f.ver === k ? 'selected' : ''}>${t}</option>`).join('')}</select></label><div class="acc fila-f"><button type="button" class="bot" data-e="sube" data-x="${i}" ${i ? '' : 'disabled'} aria-label="Poner antes ${q} ${i + 1}">↑</button><button type="button" class="bot" data-e="baja" data-x="${i}" ${i < l.length - 1 ? '' : 'disabled'} aria-label="Poner después ${q} ${i + 1}">↓</button></div></div></li>`; }).join('');
+const repe = () => (act()?.estilo && usados(ed.cuenta)[0] === act().estilo ? 'El último vídeo de esta cuenta ya usa este estilo. Elige otro para no repetir.' : '');
+const BOTON = { ya: 'Publicar en TikTok', fecha: 'Programar', borrador: 'Guardar borrador' };
+function vistaCrear() {
+  const l = cuentasT(); if (!l.length) return cab('Crear vídeo', '') + (centro() ? '<p class="vacio">Primero añade tu TikTok.</p><button class="bot p" data-a="alta-tiktok">Añadir TikTok</button>' : '<p class="vacio">Aquí harás vídeos para TikTok. Ahora no se puede leer tu cuenta: pulsa Actualizar en Cuentas.</p>');
+  if (!ed) ed = nuevoEd(); if (!l.some((c) => c.id === ed.cuenta)) { ed.cuenta = l.some((c) => c.id === filtro) ? filtro : l[0].id; propon(); }
+  const n = ed.medios.length, o = act(), c = cta(ed.cuenta), g = o?.g;
+  return cab('Crear vídeo', '') + `<form id="editor">
+<section><h2>1. Sube tus fotos o vídeos</h2>${l.length > 1 ? `<label>¿Para qué TikTok?<select data-k="cuenta">${l.map((q) => `<option value="${q.id}" ${q.id === ed.cuenta ? 'selected' : ''}>${e(q.corto)} (@${e(q.usuario)})</option>`).join('')}</select></label>` : `<p class="sv">Para ${e(c.corto)}, @${e(c.usuario)}</p>`}
+<div class="mds">${ed.medios.map((m, i) => `<figure><img src="${m.mini}" alt="${m.v ? 'Vídeo' : 'Foto'} ${i + 1}">${m.v ? `<span class="sello">${Math.round(m.dura)} s</span>` : ''}<button type="button" data-e="fuera" data-x="${i}" aria-label="Quitar ${m.v ? 'vídeo' : 'foto'} ${i + 1}">×</button></figure>`).join('')}<label class="bot ${n ? '' : 'p '}subir">${n ? 'Añadir más' : 'Elegir fotos o vídeos'}<input type="file" accept="image/*,video/*" multiple data-sube="medios"></label></div>
+<p class="sv" id="lee-aviso" role="status">Hasta ${MAX_F}, mezclados como quieras. Solo tuyos o con permiso, sin caras de menores.</p></section>
+${n ? `<section class="ia-caja"><h2>2. ¿Quién escribe los textos?</h2><label>¿Qué quieres contar? (opcional)<textarea data-k="idea" rows="2" maxlength="600" placeholder="Por ejemplo: que hacemos cumpleaños con torneo">${e(ed.idea)}</textarea></label><div class="acc"><button type="button" class="bot p" data-e="ia">Que lo haga todo la IA</button><button type="button" class="bot" data-a="datos-ia" data-c="${ed.cuenta}">Datos de mi negocio</button></div><p class="sv" id="ia-aviso" role="status">${hayIA() ? 'Elige las imágenes, escribe los textos y monta tres vídeos. Cada uso cuesta entre 5 y 15 céntimos de dólar.' : 'La IA necesita conectarse una vez. Si prefieres escribirlos tú, sigue abajo: es gratis.'}</p></section>
+<section id="paso3"><h2>3. Elige una propuesta</h2><div class="ops" role="group" aria-label="Propuestas">${ed.ops.map((q, i) => `<button type="button" class="op" data-e="elige" data-x="${i}" aria-pressed="${i === ed.sel}">${q.tal ? `<img src="${ed.medios[0].mini}" alt="">` : `<canvas width="216" height="384" data-mini="${i}"></canvas>`}<b>${q.ia ? '<span class="sello bien">IA</span> ' : ''}${e(nombreOp(q))}</b><span class="sv">${detalle(q)}</span></button>`).join('')}</div><button type="button" class="bot" data-e="otras">Dame otras opciones</button></section>
+<section><h2>4. Retoca y publica</h2><div class="ed-final"><div class="ed-vista">${o.tal ? `<video class="clip" src="${ed.medios[0].url}" controls playsinline></video>` : `<canvas id="lienzo" width="${W}" height="${H}" role="img" aria-label="Vista previa del vídeo"></canvas><div class="acc fila-f"><button type="button" class="bot" data-e="tocar">Ver vídeo</button><input type="range" id="ed-t" min="0" max="1000" value="0" aria-label="Momento del vídeo"></div><p class="sv" id="ed-dura"></p>`}</div>
+<div class="ed-datos"><p class="nota repe" style="margin:0" ${repe() ? '' : 'hidden'}>${repe()}</p>${o.tal ? '' : `<fieldset><legend>Textos y orden</legend><ol class="efs">${tira()}</ol></fieldset>
+<label>Frase final (opcional)<input data-k="cierre" maxlength="90" value="${e(g.cierre)}" placeholder="Por ejemplo: Escríbenos y te contamos"></label>${g.esc.some((f) => f.m.v) ? `<label class="pag"><input type="checkbox" data-k="sonido" ${ed.sonido ? 'checked' : ''}><span>Dejar el sonido de los vídeos<br><span class="sv">La música también tiene que ser tuya. Aquí se ve sin sonido; en el resultado sí se oye.</span></span></label>` : ''}
+<details class="ajustes"><summary>Cambiar estilo, color y movimiento</summary><fieldset><legend>Estilo</legend>${chips('estilo', ESTILOS, o.estilo)}</fieldset><fieldset><legend>Movimiento de las fotos</legend>${chips('mover', MOVER, o.mover)}</fieldset><fieldset><legend>Cambio entre escenas</legend>${chips('paso', PASOS, o.paso)}</fieldset><fieldset><legend>Ritmo</legend>${chips('ritmo', RITMO, o.ritmo)}</fieldset><label>Color<input type="color" data-k="color" value="${o.color}"></label></details>`}
+<label>Texto de la publicación<textarea data-k="texto" rows="6" maxlength="2200" placeholder="Lo que se lee debajo del vídeo, con sus hashtags">${e(g.texto)}</textarea></label>${o.ia ? '<p class="sv">Lo ha escrito la IA. Comprueba precios, horarios y contacto antes de publicar.</p>' : ''}
+<label class="pag"><input type="checkbox" data-k="ia" ${ed.ia ? 'checked' : ''}><span>Lleva imágenes hechas con IA<br><span class="sv">Solo si las propias fotos o vídeos están creados con IA. TikTok lo indicará.</span></span></label>
+<fieldset><legend>¿Cuándo sale?</legend>${chips('cuando', { ya: 'Ahora', fecha: 'Otro día', borrador: 'Guardar borrador' }, ed.cuando)}<div class="cuando ed-cuando" ${ed.cuando === 'ya' ? 'hidden' : ''}><label>Día<input type="date" data-k="dia" min="${clave(Date.now())}" value="${ed.dia}"></label><label>Hora de España<select data-k="hora">${Array.from({ length: 24 }, (_, i) => `<option value="${i}" ${i === ed.hora ? 'selected' : ''}>${String(i).padStart(2, '0')}:00</option>`).join('')}</select></label></div></fieldset>
+<button class="bot p" id="ed-ya">${BOTON[ed.cuando]}</button><p class="sv" id="ed-aviso" role="status"></p></div></div></section>` : ''}</form>`;
+}
+// Miniaturas en movimiento, solo las que se ven en pantalla
+function minis(t = 2500, todas = false) {
+  document.querySelectorAll('[data-mini]').forEach((c) => { const r = c.getBoundingClientRect(), o = ed.ops[c.dataset.mini]; if (!o || (!todas && (r.bottom < 0 || r.top > innerHeight))) return; const q = o.ia || o.g.cierre || o.g.esc.some((f) => f.texto.trim()) ? o : { ...o, g: { cierre: '', esc: o.g.esc.map((f) => ({ ...f, texto: 'Aquí va tu texto' })) } }, s = total(q); dibuja(c.getContext('2d', { alpha: false }), s ? (t / 1000) % s : 0, q, true); });
+}
+function anima() {
+  cancelAnimationFrame(bucle); bucle = 0; if (!$('[data-mini]')) return; minis(1200, true); if (matchMedia('(prefers-reduced-motion:reduce)').matches) return; let ult = 0;
+  const paso = (t) => { if (!$('[data-mini]')) { bucle = 0; return; } if (!haciendo && t - ult > 80) { ult = t; minis(t); } bucle = requestAnimationFrame(paso); }; bucle = requestAnimationFrame(paso);
+}
+async function muestra() {
+  const c = $('#lienzo'); if (!c) { if ($('[data-mini]') && !bucle) anima(); return; } if (!bucle) anima(); const o = act(), s = total(o), t = Math.min(tVista, Math.max(0, s - .01)), yo = ++turno, d = donde(o, t), f = o.g.esc[d.i], x = c.getContext('2d', { alpha: false });
+  $('#ed-dura').textContent = `Dura ${num(Math.round(s))} segundos${ed.sonido && o.g.esc.some((q) => q.m.v) ? '' : ', sin sonido'}.`; if (tocando) $('#ed-t').value = s ? tVista / s * 1000 : 0;
+  if (f?.m.v) { if (tocando) { if (f.m.v.paused) { f.m.v.currentTime = f.ini + d.u; f.m.v.play().catch(() => {}); } } else { await salta(f.m.v, Math.min(f.m.dura - .03, f.ini + d.u)); if (yo !== turno || haciendo) return; } }
+  if (tocando) for (const q of o.g.esc) if (q.m.v && q !== f && !q.m.v.paused) q.m.v.pause(); dibuja(x, t, o);
+}
+function para() { cancelAnimationFrame(tocando); tocando = 0; ed?.medios.forEach((m) => m.v?.pause()); const b = $('#editor [data-e=tocar]'); if (b) b.textContent = 'Ver vídeo'; }
+function toca() {
+  if (tocando) return para(); para(); const ini = performance.now(); tVista = 0; $('#editor [data-e=tocar]').textContent = 'Parar';
+  const paso = (t) => { tVista = Math.max(0, t - ini) / 1000; if (!$('#lienzo') || tVista >= total(act())) { tVista = 0; para(); return muestra(); } tocando = requestAnimationFrame(paso); muestra(); }; tocando = requestAnimationFrame(paso);
+}
+const repinta = () => { para(); const y = scrollY, ab = $('.ajustes')?.open; $('#v').innerHTML = vistaCrear(); if (ab && $('.ajustes')) $('.ajustes').open = true; if ($('[data-mini]')) anima(); muestra(); scrollTo(0, y); };
+const irA = (i) => { const T = tiempos(act()); tVista = T.slice(0, i).reduce((a, b) => a + b, 0) + Math.min(1, (T[i] || 0) / 2); };
+const suelta = () => { ed?.medios.forEach((m) => m.url && URL.revokeObjectURL(m.url)); };
+
+async function crea() {
+  if (haciendo || !ed?.medios.length) return toast('Añade alguna foto o vídeo.'); const o = act(), c = cta(ed.cuenta), texto = o.g.texto.trim();
+  if (!texto) { $('[data-k=texto]').focus(); return toast('Escribe el texto de la publicación.'); } if (!o.tal && total(o) > 60) return toast('El vídeo pasa de un minuto. Acorta los trozos o quita fotos.');
+  const fecha = ed.cuando === 'ya' ? null : ed.dia ? deMadrid(ed.dia, ed.hora) : null; if (ed.cuando !== 'ya' && !fecha) return toast('Elige otro día u otra hora.'); if (fecha && new Date(fecha) <= Date.now()) return toast(NO.hora_pasada);
+  const di = (t) => { const x = $('#ed-aviso'); if (x) x.textContent = t; }, cuando = ed.cuando, ia = ed.ia; let bloqueo = null; haciendo = true; para(); $('#editor').inert = true;
+  try {
+    di('Haciendo el vídeo… No cierres la app.'); bloqueo = await navigator.wakeLock?.request('screen').catch(() => null);
+    const r = o.tal ? await talCual() : await haceVideo(o, (p) => di(`Haciendo el vídeo… ${Math.round(p * 100)} %. No cierres la app.`));
+    if (r.video.size > 50 * MB) throw new Error('grande'); di('Subiendo el vídeo…'); const s = await pide(c, '', { accion: 'subida' });
+    await Promise.all([[s.video, r.video, 'video/mp4'], [s.portada, r.portada, 'image/jpeg']].map(async ([u, body, tipo]) => { const q = await fetch(u, { method: 'PUT', headers: { 'Content-Type': tipo }, body }); if (!q.ok) throw new Error('subida'); }));
+    di('Guardando…'); await pide(c, '', { accion: 'crear', archivo: s.archivo, texto, con_ia: ia, fecha, aprobar: cuando !== 'borrador', estilo: o.estilo });
+    suelta(); ed = null; tVista = 0; haciendo = false; cambios++; vista = 'proximas'; filtro = c.id; scrollTo(0, 0); await carga();
+    toast((cuando === 'ya' ? `Enviado a ${c.corto}. TikTok tarda unos minutos en enseñarlo.` : cuando === 'fecha' ? 'Programado. Saldrá solo a su hora.' : 'Borrador guardado. No sale hasta que lo apruebes.') + (r.mudo ? ' Va sin sonido: no se ha podido leer el del vídeo.' : ''));
+  } catch (x) {
+    di(''); toast({ navegador: 'Este navegador no puede hacer vídeos. Usa Chrome, Edge o Safari al día.', grande: 'El vídeo pasa de 50 MB. Acórtalo un poco.', subida: 'No se ha podido subir el vídeo. No se ha publicado nada. Prueba otra vez.' }[x.message] || NOT[x.message] || NO[x.message] || 'No sé si se ha guardado. Mira en Próximas antes de repetir.');
+  } finally { haciendo = false; bloqueo?.release?.().catch(() => {}); const q = $('#editor'); if (q) q.inert = false; }
+}
+document.addEventListener('submit', (ev) => { if (ev.target.id === 'editor') { ev.preventDefault(); crea(); } });
+document.addEventListener('click', (ev) => {
+  const b = ev.target.closest?.('#editor [data-e]'); if (!b || haciendo) return; const k = b.dataset.e, x = b.dataset.x, i = +x, o = act(), l = o?.g.esc;
+  if (k === 'tocar') return toca(); if (k === 'ia') return pideIA();
+  if (k === 'elige') { ed.sel = i; tVista = 0; return repinta(); } if (k === 'otras') { ed.vuelta++; ed.sel = ed.ops.findIndex((q) => !q.ia); propon(); tVista = 0; return repinta(); }
+  if (k === 'fuera') { para(); const m = ed.medios.splice(i, 1)[0]; if (m.url) URL.revokeObjectURL(m.url); for (const g of guiones()) g.esc = g.esc.filter((f) => f.m !== m); ed.ops = ed.ops.filter((q) => !q.ia || q.g.esc.length); ed.sel = Math.min(ed.sel, ed.ops.length - 1); tVista = 0; propon(); return repinta(); }
+  if (k === 'sube' || k === 'baja') { const j = k === 'sube' ? i - 1 : i + 1; [l[i], l[j]] = [l[j], l[i]]; if (!o.ia) { ed.base.esc = [...l]; ed.orden = true; } return repinta(); }
+  if (k === 'cuando') { ed.cuando = x; $('.ed-cuando').hidden = x === 'ya'; $('#ed-ya').textContent = BOTON[x]; } else { o[k] = k === 'ritmo' ? +x : x; const r = $('.repe'); r.textContent = repe(); r.hidden = !repe(); const m = document.querySelectorAll('.op')[ed.sel]; m.querySelector('.sv').textContent = detalle(o); if (!o.nombre) m.querySelector('b').textContent = nombreOp(o); minis(1200, true); muestra(); }
+  b.parentElement.querySelectorAll('button').forEach((y) => y.setAttribute('aria-pressed', y === b));
+});
+document.addEventListener('input', (ev) => {
+  const t = ev.target; if (!ed || !t.closest?.('#editor') || t.type === 'file') return; const o = act(), d = t.dataset;
+  if (t.id === 'ed-t') { para(); tVista = t.value / 1000 * total(o); return muestra(); }
+  if (d.t1) { o.g.esc[d.t1].texto = t.value; para(); irA(+d.t1); return muestra(); }
+  if (d.ver) { o.g.esc[d.ver].ver = t.value; para(); irA(+d.ver); return muestra(); }
+  if (d.ini || d.dura) { const f = o.g.esc[d.ini || d.dura], v = parseFloat(t.value); if (!Number.isFinite(v)) return; if (d.ini) f.ini = Math.min(Math.max(0, v), f.m.dura - .5); else f.dura = Math.max(1, v); para(); irA(+(d.ini || d.dura)); return muestra(); }
+  const k = d.k; if (!k) return; const v = t.type === 'checkbox' ? t.checked : k === 'hora' ? +t.value : t.value;
+  if (k === 'texto' || k === 'cierre') o.g[k] = v; else if (k === 'color') o.color = v; else ed[k] = v;
+  if (k === 'cuenta') { ed.ops = ed.ops.filter((q) => !q.ia); ed.sel = 0; propon(); return repinta(); } if (k === 'cierre') { para(); irA(o.g.esc.length); } if (['cierre', 'color', 'sonido'].includes(k)) muestra();
+});
+document.addEventListener('change', async (ev) => {
+  const t = ev.target; if (t.dataset?.sube !== 'medios' || haciendo) return; const l = [...t.files]; t.value = ''; if (!l.length) return; const yo = ed, hueco = MAX_F - ed.medios.length; let mal = l.length > hueco ? `Como máximo ${MAX_F}.` : ''; haciendo = true; para(); $('#editor').inert = true;
+  const hechos = []; for (const [i, a] of l.slice(0, hueco).entries()) { const q = $('#lee-aviso'); if (q) q.textContent = `Abriendo ${i + 1} de ${Math.min(l.length, hueco)}…`; try { hechos.push(await leeMedio(a)); } catch (x) { mal = x.message === 'grande' ? 'Ese vídeo pasa de 200 MB. Córtalo antes en el móvil.' : `No se puede abrir «${a.name}». Prueba con ${a.type.startsWith('video/') ? 'un MP4' : 'un JPG'}.`; } }
+  haciendo = false; if (ed !== yo) return; const solo = !yo.medios.length && hechos.length === 1; yo.medios.push(...hechos); for (const g of guiones()) g.esc.push(...hechos.map((m) => escenaDe(m, solo))); propon(); if (vista === 'crear') repinta(); if (mal) toast(mal);
+});

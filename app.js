@@ -10,7 +10,7 @@ const clave = (d) => new Intl.DateTimeFormat('en-CA', { timeZone: zona }).format
 let vista = 'proximas', filtro = '', tipoR = '', datos = {}, cargando = false, cuando = 0, cambios = 0;
 
 // Cuentas de config.js más las añadidas con Facebook, que se leen a través del Supabase que hace de centro
-const C = () => P.concat(P.flatMap((p) => (datos[p.id]?.otras || []).map((o) => ({ id: `${p.id}-${o.id}`, num: o.id, nombre: o.nombre, ini: o.nombre.trim().slice(0, 2).toUpperCase(), color: '#5b4b8a', pagina: o.page_id, url: p.url, anon: p.anon, proy: p.id }))), P.flatMap((p) => (datos[p.id]?.tiktok || []).map((o) => ({ id: `tt-${o.id}`, tt: o.id, corto: o.nombre, nombre: `${o.nombre} · TikTok`, usuario: o.usuario, proy: p.id }))));
+const C = () => P.concat(P.flatMap((p) => (datos[p.id]?.otras || []).map((o) => ({ id: `${p.id}-${o.id}`, num: o.id, nombre: o.nombre, ini: o.nombre.trim().slice(0, 2).toUpperCase(), color: '#5b4b8a', pagina: o.page_id, url: p.url, anon: p.anon, proy: p.id }))), P.flatMap((p) => (datos[p.id]?.tiktok || []).map((o) => ({ id: `tt-${o.id}`, tt: o.id, corto: o.nombre, nombre: `${o.nombre} · TikTok`, usuario: o.usuario, datos: o.datos, proy: p.id }))));
 
 // ---------- sesión: el mismo correo y contraseña en cada proyecto ----------
 const K = 'mis-redes-sesion';
@@ -43,7 +43,7 @@ const FALLO = { sesion: 'hay que cerrar sesión y volver a entrar.', permiso: 't
 async function carga() {
   if (cargando) return; cargando = true; const antes = cambios; pinta();
   const lee = async (p) => {
-    try { const j = await pide(p); datos[p.id] = { ...j, tiktok: datos[p.id]?.tiktok, fallo: '' }; } catch (x) { datos[p.id] = { publicaciones: [], mas: {}, avisos: [], ...datos[p.id], fallo: FALLO[x.message] || 'no hay conexión. Revisa internet y pulsa Actualizar.' }; }
+    try { const j = await pide(p); datos[p.id] = { ...j, tiktok: datos[p.id]?.tiktok, ia: datos[p.id]?.ia, fallo: '' }; } catch (x) { datos[p.id] = { publicaciones: [], mas: {}, avisos: [], ...datos[p.id], fallo: FALLO[x.message] || 'no hay conexión. Revisa internet y pulsa Actualizar.' }; }
   };
   await Promise.all(P.map(lee)); await Promise.all([...C().filter((c) => c.proy && !c.tt).map(lee), leeT()]);
   cargando = false; cuando = Date.now();
@@ -54,7 +54,7 @@ async function carga() {
 // Todas las cuentas de TikTok llegan juntas. Si falla, se queda lo que ya se veía
 async function leeT() {
   const p = centro(); if (!p) return; const d = datos[p.id], antes = d.tiktok;
-  try { const l = (await pide(p, '', undefined, 'tiktok')).cuentas; d.sinT = false; d.tiktok = l.map(({ id, nombre, usuario }) => ({ id, nombre, usuario })); for (const c of l) datos[`tt-${c.id}`] = { publicaciones: c.publicaciones, avisos: c.avisos, mas: {}, fallo: '' }; } catch (x) {
+  try { const r = await pide(p, '', undefined, 'tiktok'), l = r.cuentas; d.sinT = false; d.ia = !!r.ia; d.tiktok = l.map(({ id, nombre, usuario, datos: x }) => ({ id, nombre, usuario, datos: x })); for (const c of l) datos[`tt-${c.id}`] = { publicaciones: c.publicaciones, avisos: c.avisos, mas: {}, fallo: '' }; } catch (x) {
     if (antes) for (const c of antes) Object.assign(datos[`tt-${c.id}`], { fallo: FALLO[x.message] || 'no hay conexión. Revisa internet y pulsa Actualizar.' }); else d.sinT = true; }
 }
 async function mas(b) {
@@ -330,8 +330,10 @@ document.addEventListener('click', (ev) => {
   if (a === 'alta') altaElige();
   if (a === 'alta-meta') altaInicio();
   if (a === 'alta-tiktok') altaTiktok();
+  if (a === 'alta-ia') altaIA();
+  if (a === 'datos-ia') altaDatos(cta(b.dataset.c));
   if (a === 'renombrar') renombra(cta(b.dataset.c));
-  if (a === 'crear') { ed ??= nuevoEd(); if (!haciendo) { ed.cuenta = b.dataset.c; ed.estilo = ''; } vista = 'crear'; $('#v').textContent = ''; pinta(); scrollTo(0, 0); }
+  if (a === 'crear') { ed ??= nuevoEd(); if (!haciendo) { ed.cuenta = b.dataset.c; propon(); } vista = 'crear'; $('#v').textContent = ''; pinta(); scrollTo(0, 0); }
   if (a === 'facebook') aFacebook(b);
   if (a === 'comprobar') comprueba(b.dataset.c);
   if (a === 'quitar') quitar(b);
