@@ -87,3 +87,5 @@ main{padding:18px 16px 110px}h1{font-size:26px}
 nav .fin{margin-top:auto}
 @media (max-width:720px){nav .fin{display:none}}
 @media (min-width:721px){.solo-movil{display:none}}
+.cuando{display:grid;grid-template-columns:minmax(0,1fr) 116px;gap:12px;border-top:1px solid var(--linea);border-bottom:1px solid var(--linea);padding:16px 0}
+.cuando .bot{grid-column:1/-1;justify-self:start}
