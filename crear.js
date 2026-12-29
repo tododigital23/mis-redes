@@ -6,7 +6,7 @@ const ESTILOS = { ritmo: 'Palabra a palabra', gigante: 'Letras gigantes', detall
 const MOVER = { auto: 'Variado', golpe: 'Golpe de zoom', acercar: 'Acercar', alejar: 'Alejar', lado: 'De lado', quieto: 'Quieta' }, PASOS = { auto: 'Variados', corte: 'Corte seco', latigo: 'Latigazo', zoom: 'Zoom', destello: 'Destello', fundido: 'Fundido' }, TONO = { vivo: 'Vivo', natural: 'Original', calido: 'Cálido', frio: 'Frío' }, RITMO = { 2: 'Rápido', 3: 'Normal', 4.5: 'Tranquilo' };
 const VER = { c: 'Centro', a: 'Arriba o izquierda', b: 'Abajo o derecha', todo: 'Entera' };
 // g = guion (escenas, frase final y texto). Las propuestas de la app comparten guion; cada una de la IA trae el suyo
-const nuevoEd = () => ({ cuenta: '', medios: [], base: { esc: [], cierre: '', texto: '' }, ops: [], sel: 0, vuelta: 0, idea: '', ia: false, sonido: true, orden: false, cuando: 'ya', dia: clave(Date.now() + 864e5), hora: 16 });
+const nuevoEd = () => ({ cuenta: '', medios: [], base: { esc: [], cierre: '', texto: '' }, ops: [], sel: 0, vuelta: 0, idea: '', ia: false, sonido: true, mus: localStorage.getItem(K_MUS) || 'no', mia: null, orden: false, cuando: 'ya', dia: clave(Date.now() + 864e5), hora: 16 });
 let ed = null, op = null, tocando = 0, tVista = 0, haciendo = false, bucle = 0, turno = 0;
 const cuentasT = () => C().filter((c) => c.tt), act = () => ed.ops[ed.sel], hayIA = () => !!datos[centro()?.id]?.ia;
 const usados = (c) => (datos[c]?.publicaciones || []).filter((p) => p.estilo).sort((a, b) => new Date(b.fecha) - new Date(a.fecha)).map((p) => p.estilo);
@@ -162,16 +162,6 @@ const guiones = () => [ed.base, ...ed.ops.filter(fija).map((o) => o.g)];
 
 // ---------- hacer el MP4 ----------
 const carga1 = (src) => new Promise((ok, mal) => { const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = () => mal(new Error('mp4')); document.head.append(s); });
-// El sonido de los vídeos elegidos, en su sitio. Si alguno no se puede leer, ese trozo va en silencio
-async function sonidoDe(o) {
-  const T = tiempos(o), s = T.reduce((a, b) => a + b, 0), l = o.g.esc.map((f, i) => ({ f, t: T.slice(0, i).reduce((a, b) => a + b, 0), d: T[i] })).filter((y) => y.f.m.v); if (!ed.sonido || !l.length || !window.AudioEncoder) return null;
-  const cfg = { codec: 'mp4a.40.2', sampleRate: 48000, numberOfChannels: 2, bitrate: 128000 }; if (!(await AudioEncoder.isConfigSupported(cfg).catch(() => ({}))).supported) return null;
-  const mesa = new OfflineAudioContext(2, Math.ceil(s * 48000), 48000); let hay = false;
-  // un solo vídeo cortado: su sonido sigue de corrido por debajo de los cortes
-  const uno = new Set(l.map((y) => y.f.m)).size === 1 && l.length > 1 && l[0].f.m.dura >= s - .1 ? [{ f: { m: l[0].f.m, ini: 0 }, t: 0, d: s }] : l;
-  for (const { f, t, d } of uno) try { const b = await mesa.decodeAudioData(await f.m.archivo.arrayBuffer()), n = mesa.createBufferSource(), g = mesa.createGain(); n.buffer = b; g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(1, t + .04); g.gain.setValueAtTime(1, Math.max(t + .04, t + d - .08)); g.gain.linearRampToValueAtTime(0, t + d); n.connect(g).connect(mesa.destination); n.start(t, f.ini, d); hay = true; } catch { /* vídeo sin sonido o en un formato que el navegador no lee */ }
-  return hay ? { cfg, pcm: await mesa.startRendering() } : null;
-}
 // Los vídeos de móvil van en rango de color limitado. El navegador los haría en rango completo, y en algunos teléfonos cambia el contraste
 // La conversión la hace la tarjeta gráfica, siempre en la misma memoria. Si no puede, se usa la del navegador
 const COLOR = { primaries: 'bt709', transfer: 'bt709', matrix: 'bt709', fullRange: false };
@@ -199,8 +189,6 @@ async function enOrden(c) {
   try { e.configure(c); for (let i = 0; i < 8; i++) { x.fillStyle = `hsl(${i * 40},70%,50%)`; x.fillRect(i * 90, i * 150, 400, 400); const f = new VideoFrame(l, { timestamp: Math.round(i * 1e6 / FPS), duration: Math.round(1e6 / FPS) }); e.encode(f, { keyFrame: !i }); f.close(); } await e.flush(); e.close(); } catch { bien = false; }
   return bien && ult >= 0;
 }
-// Si el navegador no sabe guardar sonido (Firefox), se avisa antes de hacer el vídeo
-let sinAudio = false; (async () => { sinAudio = !window.AudioEncoder || !(await AudioEncoder.isConfigSupported({ codec: 'mp4a.40.2', sampleRate: 48000, numberOfChannels: 2, bitrate: 128000 }).catch(() => ({}))).supported; })();
 async function haceVideo(o, aviso) {
   if (!window.VideoEncoder) throw new Error('navegador'); if (!window.Mp4Muxer) await carga1('mp4.js');
   const s = total(o), n = Math.round(s * FPS), bitrate = Math.min(16e6, Math.floor(46 * MB * 8 / s) - 128e3); let config = null, mal = null;
@@ -214,16 +202,13 @@ async function haceVideo(o, aviso) {
     while (enc.encodeQueueSize > 6) await new Promise((r) => setTimeout(r, 4)); if (i % 10 === 0) { aviso(i / n); await new Promise((r) => setTimeout(r)); }
   } } finally { cv?.fin(); }
   await enc.flush(); enc.close(); if (mal) throw mal;
-  if (son) {
-    const a = new AudioEncoder({ output: (c, m) => mux.addAudioChunk(c, m), error: (y) => { mal = y; } }), [iz, de] = [son.pcm.getChannelData(0), son.pcm.getChannelData(1)]; a.configure(son.cfg);
-    for (let i = 0; i < iz.length; i += 4800) { const k = Math.min(4800, iz.length - i), d = new Float32Array(k * 2); d.set(iz.subarray(i, i + k)); d.set(de.subarray(i, i + k), k); const q = new AudioData({ format: 'f32-planar', sampleRate: 48000, numberOfFrames: k, numberOfChannels: 2, timestamp: Math.round(i / 48000 * 1e6), data: d }); a.encode(q); q.close(); }
-    await a.flush(); a.close(); if (mal) throw mal;
-  } else { // pista en silencio: algunos reproductores y redes rechazan un vídeo sin ella
+  let mudo1 = !son; if (son) try { await guardaSon(son, mux); } catch { mudo1 = true; }
+  if (mudo1) { // pista en silencio: algunos reproductores y redes rechazan un vídeo sin ella
     const mudo = new Uint8Array([0x21, 0x00, 0x49, 0x90, 0x02, 0x19, 0x00, 0x23, 0x80]), meta = { decoderConfig: { codec: 'mp4a.40.2', sampleRate: 48000, numberOfChannels: 2, description: new Uint8Array([0x11, 0x90]) } };
     for (let i = 0, d = 1024 / 48000 * 1e6; i * d < s * 1e6; i++) mux.addAudioChunkRaw(mudo, 'key', Math.round(i * d), Math.round(d), i ? undefined : meta);
   }
   mux.finalize(); await pon(Math.min(.9, s / 2));
-  return { video: new Blob([destino.buffer], { type: 'video/mp4' }), portada: await new Promise((r) => lienzo.toBlob(r, 'image/jpeg', .86)), mudo: !son && ed.sonido && o.g.esc.some((f) => f.m.v) };
+  return { video: new Blob([destino.buffer], { type: 'video/mp4' }), portada: await new Promise((r) => lienzo.toBlob(r, 'image/jpeg', .86)), mudo: mudo1 && quiereSon(o) };
 }
 async function talCual() { const m = ed.medios[0]; await salta(m.v, Math.min(1, m.dura / 2)); return { video: m.archivo, portada: await new Promise((r) => lienzoDe(m.v, m.v.videoWidth, m.v.videoHeight, 1920).toBlob(r, 'image/jpeg', .86)) }; }
 
@@ -232,13 +217,13 @@ const caja0 = (modo, f) => new Promise((ok, mal) => { const a = indexedDB.open('
 const borraEd = () => caja0('readwrite', (s) => s.delete(1)).catch(() => {});
 async function guardaEd() {
   const g = act().g;
-  try { await caja0('readwrite', (s) => s.put({ cuando: Date.now(), cuenta: ed.cuenta, idea: ed.idea, archivos: ed.medios.map((m) => m.archivo), escenas: ed.base.esc.map(({ m, texto, ver, ini, dura, vel }) => ({ i: ed.medios.indexOf(m), texto, ver, ini, dura, vel })), cierre: g.cierre, texto: g.texto }, 1)); } catch { /* sin sitio: si se cierra la app, se vuelven a elegir */ }
+  try { await caja0('readwrite', (s) => s.put({ cuando: Date.now(), cuenta: ed.cuenta, idea: ed.idea, archivos: ed.medios.map((m) => m.archivo), escenas: ed.base.esc.map(({ m, texto, ver, ini, dura, vel }) => ({ i: ed.medios.indexOf(m), texto, ver, ini, dura, vel })), cierre: g.cierre, texto: g.texto, mus: ed.mus, mia: ed.mia?.archivo }, 1)); } catch { /* sin sitio: si se cierra la app, se vuelven a elegir */ }
 }
 // Devuelve las fotos en su orden; null en las que ya no se pueden abrir
 async function traeEd() {
   let d; try { d = await caja0('readonly', (s) => s.get(1)); } catch { return []; } if (!d || Date.now() - d.cuando > 36e5) return []; const l = [];
   for (const a of d.archivos) l.push(await leeMedio(a).catch(() => null)); if (ed) return []; // mientras se abrían, ha empezado otro
-  ed = Object.assign(nuevoEd(), { cuenta: d.cuenta, idea: d.idea }); ed.base.cierre = d.cierre; ed.base.texto = d.texto; ed.medios = l.filter(Boolean);
+  ed = Object.assign(nuevoEd(), { cuenta: d.cuenta, idea: d.idea }); ed.base.cierre = d.cierre; ed.base.texto = d.texto; if (d.mus) ed.mus = d.mus; if (d.mia) leeMusica(d.mia).then((m) => { if (ed) ed.mia ??= m; }).catch(() => { if (ed?.mus === 'mia') ed.mus = 'no'; }); ed.medios = l.filter(Boolean);
   ed.base.esc = (d.escenas || []).flatMap(({ i, ...f }) => (l[i] ? [{ m: l[i], ...f }] : [])); propon(); return l;
 }
 
@@ -329,7 +314,8 @@ ${n ? `<section class="ia-caja"><h2>2. Que la IA monte el vídeo</h2><label>¿Qu
 <section id="paso3"><h2>3. Elige uno o varios vídeos</h2><p class="sv">Toca uno para verlo y retocarlo. Marca varios con «Elegir» para programarlos de una vez.</p><div class="ops" role="group" aria-label="Propuestas">${ed.ops.map((q, i) => `<div class="opc"><button type="button" class="op" data-e="elige" data-x="${i}" aria-pressed="${i === ed.sel}">${q.tal ? `<img src="${ed.medios[0].mini}" alt="">` : `<canvas width="216" height="384" data-mini="${i}"></canvas>`}<b>${q.ia ? '<span class="sello bien">IA</span> ' : ''}${e(nombreOp(q))}</b><span class="sv">${detalle(q)}</span></button><button type="button" class="bot marca" data-e="marca" data-x="${i}" aria-pressed="${!!q.marca}" aria-label="Elegir ${e(nombreOp(q))}">${q.marca ? '✓ Elegido' : 'Elegir'}</button></div>`).join('')}</div><button type="button" class="bot" data-e="otras">Dame otras opciones</button></section>
 <section><h2>4. Retoca y publica</h2><div class="ed-final"><div class="ed-vista">${o.tal ? `<video class="clip" src="${ed.medios[0].url}" controls playsinline></video>` : `<canvas id="lienzo" width="${W}" height="${H}" role="img" aria-label="Vista previa del vídeo"></canvas><div class="acc fila-f"><button type="button" class="bot" data-e="tocar">Ver vídeo</button><input type="range" id="ed-t" min="0" max="1000" value="0" aria-label="Momento del vídeo"></div><p class="sv" id="ed-dura"></p>`}</div>
 <div class="ed-datos"><p class="nota repe" style="margin:0" ${repe() ? '' : 'hidden'}>${repe()}</p>${o.tal ? '' : `<fieldset><legend>Textos y orden</legend><ol class="efs">${tira()}</ol></fieldset>
-<label>Frase final (opcional)<input data-k="cierre" maxlength="90" value="${e(g.cierre)}" placeholder="Por ejemplo: Escríbenos y te contamos"></label>${g.esc.some((f) => f.m.v) ? `<label class="pag"><input type="checkbox" data-k="sonido" ${ed.sonido ? 'checked' : ''}><span>Dejar el sonido de los vídeos<br><span class="sv">La música también tiene que ser tuya. Aquí se ve sin sonido${sinAudio ? '. <b>Este navegador no puede guardar el sonido: el vídeo saldrá mudo. Con Edge o Chrome sí sale.</b>' : '; en el resultado sí se oye.'}</span></span></label>` : ''}
+<label>Frase final (opcional)<input data-k="cierre" maxlength="90" value="${e(g.cierre)}" placeholder="Por ejemplo: Escríbenos y te contamos"></label>${g.esc.some((f) => f.m.v) ? `<label class="pag"><input type="checkbox" data-k="sonido" ${ed.sonido ? 'checked' : ''}><span>Dejar el sonido de los vídeos<br><span class="sv">Con música, queda de fondo. Pulsa «Ver vídeo» para oírlo.</span></span></label>` : ''}
+${musicaHtml(o)}
 <details class="ajustes"><summary>Cambiar estilo, color y movimiento</summary><fieldset><legend>Estilo</legend>${chips('estilo', ESTILOS, o.estilo)}</fieldset><fieldset><legend>Movimiento de cámara</legend>${chips('mover', MOVER, o.mover)}</fieldset><fieldset><legend>Cambio entre escenas</legend>${chips('paso', PASOS, o.paso)}</fieldset><fieldset><legend>Colores de la imagen</legend>${chips('tono', TONO, o.tono)}</fieldset>${g.esc.some((f) => !f.m.v) ? `<fieldset><legend>Ritmo de las fotos</legend>${chips('ritmo', RITMO, o.ritmo)}</fieldset>` : ''}<label>Color<input type="color" data-k="color" value="${o.color}"></label></details>`}
 <label>Texto de la publicación<textarea data-k="texto" rows="6" maxlength="2200" placeholder="Lo que se lee debajo del vídeo, con sus hashtags">${e(g.texto)}</textarea></label>${o.ia ? '<p class="sv">Lo ha escrito la IA. Comprueba precios, horarios y contacto antes de publicar.</p>' : ''}
 <label class="pag"><input type="checkbox" data-k="ia" ${ed.ia ? 'checked' : ''}><span>Lleva imágenes hechas con IA<br><span class="sv">Solo si las propias fotos o vídeos están creados con IA. TikTok lo indicará.</span></span></label>
@@ -346,7 +332,7 @@ function anima() {
 }
 async function muestra() {
   const c = $('#lienzo'); if (!c) { if ($('[data-mini]') && !bucle) anima(); return; } if (!bucle) anima(); const o = act(), s = total(o), t = Math.min(tVista, Math.max(0, s - .01)), yo = ++turno, d = donde(o, t), f = o.g.esc[d.i], x = c.getContext('2d', { alpha: false });
-  $('#ed-dura').textContent = `Dura ${num(Math.round(s))} segundos${ed.sonido && o.g.esc.some((q) => q.m.v) ? '' : ', sin sonido'}.`; if (tocando) $('#ed-t').value = s ? tVista / s * 1000 : 0;
+  $('#ed-dura').textContent = `Dura ${num(Math.round(s))} segundos${quiereSon(o) ? '' : ', sin sonido'}.`; if (tocando) $('#ed-t').value = s ? tVista / s * 1000 : 0;
   if (f?.m.v && !tocando) { await coloca(f, d.i, d.u); if (yo !== turno || haciendo) return; }
   if (f?.m.v && tocando) {
     if (f.el !== copia(f, d.i) || enCurso !== f) { enCurso = f; f.el = copia(f, d.i); const q = o.g.esc[d.i + 1], v = q?.m.v && copia(q, d.i + 1); if (Math.abs(f.el.currentTime - fuente(f, d.u)) > .08) f.el.currentTime = fuente(f, d.u); f.el.play().catch(() => {}); if (v && v !== f.el) { v.pause(); v.currentTime = fuente(q, 0); } }
@@ -354,10 +340,11 @@ async function muestra() {
   }
   if (tocando) for (const q of ed.medios) for (const v of [q.v, q.v2]) if (v && v !== f?.el && !v.paused) v.pause(); dibuja(x, t, o);
 }
-function para() { cancelAnimationFrame(tocando); tocando = 0; enCurso = null; ed?.medios.forEach((m) => { m.v?.pause(); m.v2?.pause(); }); const b = $('#editor [data-e=tocar]'); if (b) b.textContent = 'Ver vídeo'; }
+function para() { callar(); cancelAnimationFrame(tocando); tocando = 0; enCurso = null; ed?.medios.forEach((m) => { m.v?.pause(); m.v2?.pause(); }); const b = $('#editor [data-e=tocar]'); if (b) b.textContent = 'Ver vídeo'; }
 let enCurso = null;
+let vez = 0; // cada pulsación anula la anterior
 async function toca() {
-  if (tocando) return para(); para(); const o1 = act(); $('#editor [data-e=tocar]').textContent = 'Parar'; tocando = -1; await fines(o1); if (tocando !== -1 || act() !== o1) return; if (o1.g.esc[0]?.m.v) await coloca(o1.g.esc[0], 0, 0); if (tocando !== -1) return; const ini = performance.now(); tVista = 0;
+  if (tocando) return para(); para(); abreAltavoz(); const o1 = act(), yo = tocando = -1 - ++vez, b1 = $('#editor [data-e=tocar]'); b1.textContent = 'Preparando…'; const son = await sonidoDe(o1).catch(() => null); if (tocando !== yo || act() !== o1) return; b1.textContent = 'Parar'; await fines(o1); if (tocando !== yo || act() !== o1) return; if (o1.g.esc[0]?.m.v) await coloca(o1.g.esc[0], 0, 0); if (tocando !== yo) return; sonar(son); const ini = performance.now(); tVista = 0;
   const paso = (t) => { tVista = Math.max(0, t - ini) / 1000; if (!$('#lienzo') || tVista >= total(act())) { tVista = 0; para(); return muestra(); } tocando = requestAnimationFrame(paso); muestra(); }; tocando = requestAnimationFrame(paso);
 }
 const repinta = () => { para(); const y = scrollY, ab = $('.ajustes')?.open; $('#v').innerHTML = vistaCrear(); if (ab && $('.ajustes')) $('.ajustes').open = true; if ($('[data-mini]')) anima(); muestra(); scrollTo(0, y); };
@@ -384,7 +371,7 @@ async function crea() {
       di('Guardando…'); pedido = true; await pide(c, '', { accion: 'crear', archivo: s.archivo, texto: o.g.texto.trim(), con_ia: ia, fecha: fechas.get(o), aprobar: cuando !== 'borrador', estilo: o.estilo }); hechos++; pedido = false; o.hecho = true; mudo ||= r.mudo;
     }
     suelta(); ed = null; tVista = 0; haciendo = false; cambios++; vista = 'proximas'; filtro = c.id; scrollTo(0, 0); await carga();
-    toast((n > 1 ? (cuando === 'borrador' ? `${n} borradores guardados. No salen hasta que los apruebes.` : `${n} vídeos programados. Salen solos, cada uno en su día.`) : cuando === 'ya' ? `Enviado a ${c.corto}. TikTok tarda unos minutos en enseñarlo.` : cuando === 'fecha' ? 'Programado. Saldrá solo a su hora.' : 'Borrador guardado. No sale hasta que lo apruebes.') + (mudo ? ' Va sin sonido: no se ha podido leer el del vídeo.' : ''));
+    toast((n > 1 ? (cuando === 'borrador' ? `${n} borradores guardados. No salen hasta que los apruebes.` : `${n} vídeos programados. Salen solos, cada uno en su día.`) : cuando === 'ya' ? `Enviado a ${c.corto}. TikTok tarda unos minutos en enseñarlo.` : cuando === 'fecha' ? 'Programado. Saldrá solo a su hora.' : 'Borrador guardado. No sale hasta que lo apruebes.') + (mudo ? ' Va sin sonido: este navegador no ha podido guardarlo.' : ''));
   } catch (x) {
     haciendo = false; di(''); if (hechos) { ed.ops = ed.ops.filter((o) => !o.hecho); ed.sel = Math.max(0, ed.ops.findIndex((o) => o.marca)); cambios++; repinta(); } // los que ya están guardados no se repiten
     toast((hechos ? `${hechos} de ${n} ya están en Próximas. El siguiente ha fallado: ` : '') + ({ navegador: 'Este navegador no puede hacer vídeos. Usa Chrome, Edge o Safari al día.', grande: 'El vídeo pasa de 50 MB. Acórtalo un poco.', subida: 'No se ha podido subir el vídeo. Prueba otra vez.' }[x.message] || NOT[x.message] || NO[x.message] || (pedido ? 'No sé si se ha guardado. Mira en Próximas antes de repetir.' : `No se ha podido hacer el vídeo, así que no se ha guardado nada. Prueba otra vez o usa Edge o Chrome. (${String(x.message).slice(0, 80)})`)));
@@ -393,7 +380,7 @@ async function crea() {
 document.addEventListener('submit', (ev) => { if (ev.target.id === 'editor') { ev.preventDefault(); crea(); } });
 document.addEventListener('click', (ev) => {
   const b = ev.target.closest?.('#editor [data-e]'); if (!b || haciendo) return; const k = b.dataset.e, x = b.dataset.x, i = +x, o = act(), l = o?.g.esc;
-  if (k === 'tocar') return toca(); if (k === 'ia') return pideIA();
+  if (k === 'tocar') return toca(); if (k === 'mus') return eligeMusica(x); if (k === 'ia') return pideIA();
   if (k === 'marca') { marca(ed.ops[i]); ed.sel = i; tVista = 0; return repinta(); }
   if (k === 'elige') { ed.sel = i; tVista = 0; return repinta(); } if (k === 'otras') { ed.vuelta++; ed.sel = ed.ops.findIndex((q) => !fija(q)); propon(); tVista = 0; return repinta(); }
   if (k === 'fuera') { para(); const m = ed.medios.splice(i, 1)[0]; if (m.url) URL.revokeObjectURL(m.url); for (const g of guiones()) g.esc = g.esc.filter((f) => f.m !== m); ed.ops = ed.ops.filter((q) => !fija(q) || q.g.esc.length); ed.sel = Math.min(ed.sel, ed.ops.length - 1); tVista = 0; propon(); return repinta(); }
