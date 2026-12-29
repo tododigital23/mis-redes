@@ -104,7 +104,7 @@ function escribe(x, texto, u, { sitio = 'abajo', marca = '', punto = null } = {}
 }
 const nieblas = {};
 function escena(x, i, u, dur, mini, viva = true) {
-  const f = op.g.esc[i]; if (f) { const p = plano(x, i, u, dur, mini, viva); return escribe(x, f.texto, u, { sitio: f.sitio, marca: f.marca, punto: f.fx === undefined || f.ver === 'todo' ? null : p }); }
+  const f = op.g.esc[i]; if (f) { const p = plano(x, i, u, dur, mini, viva); return escribe(x, f.texto, u, { sitio: f.sitio, marca: f.marca, punto: f.m.v || f.fx === undefined || f.ver === 'todo' ? null : p }); }
   // la frase final va sobre el último plano, desenfocado
   const n = op.g.esc.length - 1, q = op.g.esc[n], im = q ? imagen(q, tiempos(op)[n], mini, false) : null;
   if (im) { // se encoge y se agranda poco a poco: así el desenfoque sale suave en cualquier navegador
