@@ -34,7 +34,7 @@ function propon() {
   if (!ed) return; const u = usados(ed.cuenta), n = ed.vuelta, l = Object.keys(ESTILOS), v = (x) => (u.indexOf(x) < 0 ? 99 : u.indexOf(x)), orden = [...l].sort((a, b) => v(b) - v(a)); // primero, lo que hace más que no usa
   const colores = [...new Set([...ed.medios.map(colorDe).filter(Boolean), ...PALETA])], gira = (o, i) => Object.keys(o)[(i + n) % Object.keys(o).length], antes = act();
   const mias = [0, 1, 2, 3].map((i) => ({ g: gira1(i + n), estilo: orden[(i + n * 4) % 6], mover: gira(MOVER, i), paso: gira(PASOS, i + (n >> 1)), ritmo: [2, 3, 2, 4.5][(i + n) % 4], color: colores[(i + n * 2) % colores.length] }));
-  const m = ed.medios[0], tal = ed.medios.length === 1 && m.v && m.archivo.type === 'video/mp4' && m.archivo.size <= 50 * MB ? [{ g: gira1(0), tal: true, estilo: '' }] : [];
+  const m = ed.medios[0], tal = ed.medios.length === 1 && m.v && !m.buzzy && m.archivo.type === 'video/mp4' && m.archivo.size <= 50 * MB ? [{ g: gira1(0), tal: true, estilo: '' }] : [];
   ed.ops = [...ed.ops.filter(fija), ...mias, ...tal]; ed.sel = antes && fija(antes) ? Math.max(0, ed.ops.indexOf(antes)) : ed.ops.findIndex((o) => !fija(o));
 }
 const nombreOp = (o) => o.nombre || (o.tal ? 'Tal cual' : ESTILOS[o.estilo]), detalle = (o) => (o.tal ? 'Tu vídeo sin cambios' : `${o.ia ? `${ESTILOS[o.estilo]}, ` : ''}${RITMO[o.ritmo].toLowerCase()}`);
@@ -108,17 +108,76 @@ async function leeMedio(a) {
     await new Promise((ok, mal) => { v.onloadeddata = ok; v.onerror = () => mal(new Error('video')); setTimeout(() => mal(new Error('video')), 15000); });
     if (!v.videoWidth || !Number.isFinite(v.duration) || v.duration < .5) throw new Error('video');
     const n = Math.min(10, Math.max(3, Math.ceil(v.duration))), cuadros = []; for (let i = 0; i < n; i++) { await salta(v, Math.min(v.duration - .05, v.duration * i / (n - 1))); cuadros.push(lienzoDe(v, v.videoWidth, v.videoHeight, 640)); } await salta(v, 0);
-    const c = cuadros[n >> 1]; return { v, url, archivo: a, dura: v.duration, cuadros, fondo: lienzoDe(c, c.width, c.height, 24), mini: lienzoDe(c, c.width, c.height, 200).toDataURL('image/jpeg', .8) };
+    const c = cuadros[n >> 1]; return { v, url, archivo: a, buzzy: /^buzzy-/.test(a.name), dura: v.duration, cuadros, fondo: lienzoDe(c, c.width, c.height, 24), mini: lienzoDe(c, c.width, c.height, 200).toDataURL('image/jpeg', .8) };
   } catch (x) { URL.revokeObjectURL(url); throw x; }
 }
+// Un clip de Buzzy se reconoce por su nombre, también si se guarda y se vuelve a subir. Su sonido lo inventa la IA: no se usa
+const suena = (f) => f.m.v && !f.m.buzzy, conBuzzy = (o) => o.g.esc.some((f) => f.m.buzzy);
 const escenaDe = (m, solo) => ({ m, texto: '', ver: m.v && m.v.videoWidth > m.v.videoHeight ? 'todo' : 'c', ini: 0, dura: m.v ? Math.min(m.dura, solo ? 15 : 5) : 0 });
 const guiones = () => [ed.base, ...ed.ops.filter(fija).map((o) => o.g)];
+
+// ---------- Buzzy: convierte fotos en clips con movimiento. Gasta créditos, así que el coste se ve y se acepta cada vez ----------
+const CRED = 30, MAX_BZ = 4, EFECTO = { auto: 'Que elija la IA', camara: 'Cámara de cine', lado: 'Paseo lateral', luz: 'Luz que se mueve', impacto: 'Impacto' };
+const MOTIVO = { menores: 'Parece que sale un menor, así que no se ha enviado ni ha gastado créditos.', precio: 'Buzzy pedía más créditos de los que aceptaste. No se ha gastado nada.', saldo: 'No te quedan créditos en Buzzy.', buzzy: 'Buzzy no ha querido hacer este clip.', duda: 'Se cortó a medias y puede haber gastado créditos. Míralo en Buzzy antes de repetir.', sin_empezar: 'Claude no llegó a empezarlo. No se ha gastado nada.', descarga: 'El clip está hecho en tu Buzzy, pero no se ha podido traer. Descárgalo allí y súbelo aquí.' };
+let clipsB = [], sitio = {}, relojB = 0, escB = [];
+const clipsDe = () => clipsB.filter((c) => c.cuenta === cta(ed?.cuenta)?.tt), abiertos = () => clipsB.filter((c) => ['pendiente', 'haciendo', 'bajando'].includes(c.estado));
+const avisoBz = () => { const n = clipsDe().filter((c) => abiertos().includes(c)).length; return n ? `Buzzy está animando ${n === 1 ? 'una foto' : `${n} fotos`}. Suele tardar varios minutos. Puedes cerrar la app: el clip se guarda en «Mis clips».` : ''; };
+const pintaBz = () => { const x = $('#bz-aviso'); if (x) x.textContent = avisoBz(); };
+function abreBz() {
+  if (!hayIA()) return altaIA(); escB = act().g.esc.filter((f) => !f.m.buzzy); if (!escB.length) return toast('Todo lo de este vídeo ya está animado.');
+  caja(`<form class="bz-form dentro0"><fieldset><legend>¿Qué animamos?</legend>${escB.map((f, i) => `<label class="pag bz-f"><input type="checkbox" name="f${i}" ${i ? '' : 'checked'}><img src="${f.m.mini}" alt=""><span>${f.m.v ? `Vídeo, desde el segundo ${num(f.ini)}` : 'Foto'}${f.texto.trim() ? `<br><span class="sv">${e(f.texto)}</span>` : ''}</span></label>`).join('')}</fieldset>
+<label>Movimiento<select name="efecto">${Object.entries(EFECTO).map(([k, t]) => `<option value="${k}">${t}</option>`).join('')}</select></label>
+<p class="bz-total" role="status"></p><p class="sv">Cada clip: 5 segundos, vertical, 720p, con el modelo Seedance 2.0 Mini. Son créditos de tu cuenta de Buzzy; no puedo ver cuántos te quedan.</p>
+<label class="pag"><input type="checkbox" name="mio" required><span>Son mías o tengo permiso, no salen menores y acepto enviarlas a Buzzy.</span></label><p class="sv">Es vídeo hecho con IA y puede cambiar algún detalle. Míralo bien antes de publicar: TikTok avisará de que lleva IA.</p><button class="bot p"></button></form>`, 'Animar con Buzzy'); sumaBz();
+}
+const elegidasBz = () => escB.filter((_, i) => $(`.bz-form [name=f${i}]`).checked);
+function sumaBz() { const n = elegidasBz().length, b = $('.bz-form .bot.p'); $('.bz-total').textContent = !n ? 'Elige al menos una.' : n > MAX_BZ ? `Como máximo ${MAX_BZ} cada vez.` : `${n} ${n === 1 ? 'clip' : 'clips'}: ${n * CRED} créditos de Buzzy`; b.disabled = !n || n > MAX_BZ; b.textContent = b.disabled ? 'Animar' : `Gastar ${n * CRED} créditos y animar`; }
+// La foto se envía ya recortada en vertical, tal como se ve en el vídeo, para que la IA no tenga que inventar los bordes
+async function verticalDe(f) {
+  if (f.m.v) await salta(f.m.v, f.ini); const i = f.m.v || f.m.img, w = i.videoWidth || i.width, h = i.videoHeight || i.height, z = Math.max(W / w, H / h), q = f.ver === 'a' ? 0 : f.ver === 'b' ? 1 : .5, c = document.createElement('canvas'); c.width = W; c.height = H;
+  const x = c.getContext('2d'); x.imageSmoothingQuality = 'high'; x.drawImage(i, (W - w * z) * q, (H - h * z) * q, w * z, h * z); return new Promise((r) => c.toBlob(r, 'image/jpeg', .9));
+}
+async function enviaBz(form) {
+  const b = form.querySelector('.bot.p'), l = elegidasBz(), efecto = form.efecto.value, c = cta(ed.cuenta), yo = ed; if (b.disabled) return; b.disabled = true; b.textContent = 'Enviando…'; let mandado = false; para();
+  try {
+    const { fotos } = await pide(c, '', { accion: 'buzzy_subida', cuantos: l.length });
+    for (const [i, x] of fotos.entries()) { const r = await fetch(x.subir, { method: 'PUT', headers: { 'Content-Type': 'image/jpeg' }, body: await verticalDe(l[i]) }); if (!r.ok) throw new Error('subida'); }
+    mandado = true; const r = await pide(c, '', { accion: 'buzzy', confirmo: true, creditos: l.length * CRED, clips: fotos.map((x) => ({ foto: x.foto, efecto })) });
+    r.clips.forEach((id, i) => { sitio[id] = { yo, f: l[i], m: l[i].m }; clipsB.unshift({ id, cuenta: c.tt, estado: 'pendiente', fecha: new Date().toISOString() }); }); $('#alta').close(); if ($('#editor')) repinta(); toast('Enviado. Te aviso cuando esté.'); miraBz(false);
+  } catch (x) { $('#alta').close(); if (mandado && !NOT[x.message]) { miraBz(); return toast('No sé si se ha enviado. Mira en «Mis clips» antes de repetir.'); } malT(x, x.message === 'subida' ? 'No se ha podido enviar la foto. No se ha gastado nada.' : 'No se ha podido enviar. No se ha gastado nada.'); }
+}
+// Pregunta cómo van los clips. El que termina ocupa el sitio de su foto; si la app se cerró, espera en «Mis clips»
+async function miraBz(ya = true) {
+  clearTimeout(relojB); relojB = 0;
+  if (ya) try {
+    const antes = new Set(abiertos().map((c) => c.id)), l = (await pide(centro(), '', { accion: 'buzzy_ver' }, 'tiktok')).clips; clipsB = l;
+    for (const c of l.filter((x) => antes.has(x.id))) { if (c.estado === 'listo') await llegaBz(c); if (c.estado === 'fallo') toast(MOTIVO[c.motivo] || MOTIVO.buzzy); } pintaBz(); if ($('.bz-lista')) listaBz();
+  } catch { /* sin conexión: se vuelve a preguntar */ }
+  if (abiertos().length) relojB = setTimeout(miraBz, abiertos().every((c) => c.lento) ? 60000 : 8000);
+}
+const abreClip = async (c) => { const r = await fetch(c.video); if (!r.ok) throw new Error('clip'); return leeMedio(new File([await r.blob()], `buzzy-${c.id}.mp4`, { type: 'video/mp4' })); };
+async function llegaBz(c) {
+  const s = sitio[c.id]; delete sitio[c.id]; if (!s || s.yo !== ed || haciendo || !guiones().some((g) => g.esc.includes(s.f)) || s.f.m !== s.m) return toast('Tu clip de Buzzy está listo en Crear, en «Mis clips».');
+  try { const m = await abreClip(c); if (s.yo !== ed || haciendo) return toast('Tu clip está en «Mis clips».'); para(); Object.assign(s.f, { m, ini: 0, dura: m.dura, ver: 'c' }); ed.medios.push(m); if (!guiones().some((g) => g.esc.some((f) => f.m === s.m))) { ed.medios = ed.medios.filter((x) => x !== s.m); if (s.m.url) URL.revokeObjectURL(s.m.url); } if (vista === 'crear') repinta(); toast('Clip de Buzzy listo. Míralo bien antes de publicar.'); } catch { toast('El clip está hecho, en «Mis clips».'); }
+}
+function listaBz() {
+  const l = clipsDe(); caja(l.length ? `<div class="bz-lista">${l.map((c) => `<article>${c.video ? `<video class="clip" src="${c.video}#t=0.1" controls muted playsinline preload="metadata"></video>` : ''}<p class="sv">${cuandoBz(c.fecha)}. ${c.estado === 'listo' ? 'Listo.' : c.estado === 'fallo' ? MOTIVO[c.motivo] || MOTIVO.buzzy : c.lento ? 'Tarda más de lo normal.' : 'Buzzy lo está haciendo.'}</p>${c.video ? `<button type="button" class="bot p" data-bz="usa" data-x="${c.id}">Añadir al vídeo</button>` : c.lento ? '<button type="button" class="bot" data-bz="sigue">Volver a mirar, sin gastar</button>' : ''}</article>`).join('')}</div>` : '<p class="vacio">Aún no tienes clips.</p>', 'Mis clips de Buzzy');
+}
+const cuandoBz = (f) => new Intl.DateTimeFormat('es-ES', { timeZone: 'Europe/Madrid', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' }).format(new Date(f));
+document.addEventListener('submit', (ev) => { if (ev.target.classList.contains('bz-form')) { ev.preventDefault(); enviaBz(ev.target); } });
+document.addEventListener('change', (ev) => { if (/^f\d+$/.test(ev.target.name || '') && ev.target.closest('.bz-form')) sumaBz(); });
+document.addEventListener('click', async (ev) => {
+  const b = ev.target.closest?.('[data-bz]'); if (!b || b.disabled) return; b.disabled = true;
+  if (b.dataset.bz === 'sigue') { try { await pide(cta(ed.cuenta), '', { accion: 'buzzy_seguir' }); toast('Mirando otra vez. Tarda un par de minutos.'); miraBz(); } catch (x) { b.disabled = false; malT(x, 'No se ha podido. Prueba otra vez.'); } return; }
+  if (ed.medios.length >= MAX_F) { b.disabled = false; return toast(`Como máximo ${MAX_F}. Quita alguna foto antes.`); } const yo = ed, o = act();
+  try { const m = await abreClip(clipsB.find((c) => c.id === b.dataset.x)); if (yo !== ed) return; ed.medios.push(m); const f = { ...escenaDe(m, true), dura: m.dura }; for (const g of new Set([ed.base, ...(o && fija(o) ? [o.g] : [])])) g.esc.push({ ...f }); propon(); $('#alta').close(); repinta(); toast('Clip añadido al final.'); } catch { b.disabled = false; toast('No se ha podido abrir. Prueba otra vez.'); }
+});
 
 // ---------- hacer el MP4 ----------
 const carga1 = (src) => new Promise((ok, mal) => { const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = () => mal(new Error('mp4')); document.head.append(s); });
 // El sonido de los vídeos elegidos, en su sitio. Si alguno no se puede leer, ese trozo va en silencio
 async function sonidoDe(o) {
-  const T = tiempos(o), s = T.reduce((a, b) => a + b, 0), l = o.g.esc.map((f, i) => ({ f, t: T.slice(0, i).reduce((a, b) => a + b, 0), d: T[i] })).filter((y) => y.f.m.v); if (!ed.sonido || !l.length || !window.AudioEncoder) return null;
+  const T = tiempos(o), s = T.reduce((a, b) => a + b, 0), l = o.g.esc.map((f, i) => ({ f, t: T.slice(0, i).reduce((a, b) => a + b, 0), d: T[i] })).filter((y) => suena(y.f)); if (!ed.sonido || !l.length || !window.AudioEncoder) return null;
   const cfg = { codec: 'mp4a.40.2', sampleRate: 48000, numberOfChannels: 2, bitrate: 128000 }; if (!(await AudioEncoder.isConfigSupported(cfg).catch(() => ({}))).supported) return null;
   const mesa = new OfflineAudioContext(2, Math.ceil(s * 48000), 48000); let hay = false;
   for (const { f, t, d } of l) try { const b = await mesa.decodeAudioData(await f.m.archivo.arrayBuffer()), n = mesa.createBufferSource(), g = mesa.createGain(); n.buffer = b; g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(1, t + .04); g.gain.setValueAtTime(1, Math.max(t + .04, t + d - .08)); g.gain.linearRampToValueAtTime(0, t + d); n.connect(g).connect(mesa.destination); n.start(t, f.ini, d); hay = true; } catch { /* vídeo sin sonido o en un formato que el navegador no lee */ }
@@ -146,7 +205,7 @@ async function haceVideo(o, aviso) {
     for (let i = 0, d = 1024 / 48000 * 1e6; i * d < s * 1e6; i++) mux.addAudioChunkRaw(mudo, 'key', Math.round(i * d), Math.round(d), i ? undefined : meta);
   }
   mux.finalize(); await pon(Math.min(1, s / 2));
-  return { video: new Blob([destino.buffer], { type: 'video/mp4' }), portada: await new Promise((r) => lienzo.toBlob(r, 'image/jpeg', .86)), mudo: !son && ed.sonido && o.g.esc.some((f) => f.m.v) };
+  return { video: new Blob([destino.buffer], { type: 'video/mp4' }), portada: await new Promise((r) => lienzo.toBlob(r, 'image/jpeg', .86)), mudo: !son && ed.sonido && o.g.esc.some(suena) };
 }
 async function talCual() { const m = ed.medios[0]; await salta(m.v, Math.min(1, m.dura / 2)); return { video: m.archivo, portada: await new Promise((r) => lienzoDe(m.v, m.v.videoWidth, m.v.videoHeight, 1920).toBlob(r, 'image/jpeg', .86)) }; }
 
@@ -155,7 +214,7 @@ const caja0 = (modo, f) => new Promise((ok, mal) => { const a = indexedDB.open('
 const borraEd = () => caja0('readwrite', (s) => s.delete(1)).catch(() => {});
 async function guardaEd() {
   const g = act().g;
-  try { await caja0('readwrite', (s) => s.put({ cuando: Date.now(), cuenta: ed.cuenta, idea: ed.idea, archivos: ed.medios.map((m) => m.archivo), textos: ed.base.esc.map((f) => f.texto), cierre: g.cierre, texto: g.texto }, 1)); } catch { /* sin sitio: si se cierra la app, se vuelven a elegir */ }
+  try { await caja0('readwrite', (s) => s.put({ cuando: Date.now(), cuenta: ed.cuenta, idea: ed.idea, archivos: ed.medios.map((m) => m.archivo), textos: ed.medios.map((m) => ed.base.esc.find((f) => f.m === m)?.texto || ''), cierre: g.cierre, texto: g.texto }, 1)); } catch { /* sin sitio: si se cierra la app, se vuelven a elegir */ }
 }
 // Devuelve las fotos en su orden; null en las que ya no se pueden abrir
 async function traeEd() {
@@ -177,7 +236,7 @@ function ponIA(props, l) {
 const faltaIA = () => { const c = cta(ed.cuenta); if (!ed.medios.length) return !toast('Primero añade fotos o vídeos.'); if (!c.datos && !ed.idea.trim()) { altaDatos(c); toast(NOT.sin_datos); return true; } return false; };
 async function pideIA() {
   if (haciendo) return; if (espera) return toast('Claude ya está preparando tus vídeos.'); if (!hayIA()) return altaIA(); if (faltaIA()) return;
-  const c = cta(ed.cuenta), l = [...ed.medios]; espera = { l }; diIA('Enviando tus fotos a Claude…');
+  const c = cta(ed.cuenta), l = ed.medios.slice(0, MAX_F); espera = { l }; diIA('Enviando tus fotos a Claude…');
   try {
     const r = await pide(c, '', { accion: 'ia', idea: ed.idea.trim(), medios: l.map((m) => (m.v ? { tipo: 'video', dura: m.dura, img: [m.cuadros[0], m.cuadros[m.cuadros.length >> 1]].map(b64de) } : { tipo: 'foto', img: [b64de(m.img)] })) });
     if (!r.pedido) { espera = null; diIA(''); return ponIA(r.propuestas, l); }
@@ -195,19 +254,20 @@ async function mira(id, cuenta, t, l) {
 }
 // Al abrir la app otra vez, recupera lo que Claude estaba haciendo
 async function sigueIA() {
+  if (centro() && !relojB && cuentasT().length) miraBz().then(() => { if (vista === 'crear' && !ed?.medios.length) pinta(); });
   let p; try { p = JSON.parse(localStorage.getItem(KP)); } catch { /* nada pendiente */ } if (!p || espera || ed) return; if (Date.now() - p.t > 36e5 || !cta(p.cuenta)) { localStorage.removeItem(KP); return borraEd(); }
   espera = { l: [], t: p.t }; const l = await traeEd(); if (!l.some(Boolean)) { espera = null; localStorage.removeItem(KP); return borraEd(); } if (vista === 'crear') repinta(); mira(p.id, p.cuenta, p.t, l);
 }
 // ChatGPT o Gemini: no dejan conectarse, así que se copia y se pega. Todas las fotos van en una sola imagen, numeradas
 function hoja() {
-  const n = ed.medios.length, col = n < 3 ? n : n < 5 ? 2 : 3, w = 480, h = 640, c = document.createElement('canvas'); c.width = col * w; c.height = Math.ceil(n / col) * h; const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height);
-  ed.medios.forEach((m, i) => { const k = m.v ? m.cuadros[m.cuadros.length >> 1] : m.img, a = (i % col) * w, b = Math.floor(i / col) * h, z = Math.min((w - 12) / k.width, (h - 12) / k.height); x.drawImage(k, a + (w - k.width * z) / 2, b + (h - k.height * z) / 2, k.width * z, k.height * z); x.fillStyle = '#14181b'; x.fillRect(a + 6, b + 6, m.v ? 250 : 90, 84); x.fillStyle = '#fff'; x.font = '700 56px sans-serif'; x.textBaseline = 'middle'; x.fillText(m.v ? `${i} vídeo` : String(i), a + 26, b + 50); }); return c;
+  const lm = ed.medios.slice(0, MAX_F), n = lm.length, col = n < 3 ? n : n < 5 ? 2 : 3, w = 480, h = 640, c = document.createElement('canvas'); c.width = col * w; c.height = Math.ceil(n / col) * h; const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height);
+  lm.forEach((m, i) => { const k = m.v ? m.cuadros[m.cuadros.length >> 1] : m.img, a = (i % col) * w, b = Math.floor(i / col) * h, z = Math.min((w - 12) / k.width, (h - 12) / k.height); x.drawImage(k, a + (w - k.width * z) / 2, b + (h - k.height * z) / 2, k.width * z, k.height * z); x.fillStyle = '#14181b'; x.fillRect(a + 6, b + 6, m.v ? 250 : 90, 84); x.fillStyle = '#fff'; x.font = '700 56px sans-serif'; x.textBaseline = 'middle'; x.fillText(m.v ? `${i} vídeo` : String(i), a + 26, b + 50); }); return c;
 }
 let partes = null;
 async function otraIA(k) {
   if (haciendo || faltaIA()) return; const [n, web] = WEBS[k]; caja('<p class="sv" role="status">Preparando…</p>', `Con ${n}`);
   try {
-    const c = hoja(); enviados = [...ed.medios]; const [{ texto }, jpg, png] = await Promise.all([pide(cta(ed.cuenta), '', { accion: 'ia_texto', idea: ed.idea.trim() }), new Promise((r) => c.toBlob(r, 'image/jpeg', .85)), new Promise((r) => c.toBlob(r, 'image/png'))]);
+    const c = hoja(); enviados = ed.medios.slice(0, MAX_F); const [{ texto }, jpg, png] = await Promise.all([pide(cta(ed.cuenta), '', { accion: 'ia_texto', idea: ed.idea.trim() }), new Promise((r) => c.toBlob(r, 'image/jpeg', .85)), new Promise((r) => c.toBlob(r, 'image/png'))]);
     partes = { texto, png, jpg: new File([jpg], 'mis-fotos.jpg', { type: 'image/jpeg' }) }; const comparte = matchMedia('(pointer:coarse)').matches && navigator.canShare?.({ files: [partes.jpg] });
     caja(`<p>Usa el ${n} que ya tienes, sin pagar nada aparte. ${n} no deja conectarse a otras apps, así que se copia y se pega.</p><ol class="pasos">
 <li>Copia las instrucciones y pégalas en ${n}.<br><button type="button" class="bot p" data-a="ia-parte" data-x="texto">Copiar instrucciones</button></li>
@@ -240,15 +300,15 @@ function vistaCrear() {
   return cab('Crear vídeo', '') + `<form id="editor">
 <section><h2>1. Sube tus fotos o vídeos</h2>${l.length > 1 ? `<label>¿Para qué TikTok?<select data-k="cuenta">${l.map((q) => `<option value="${q.id}" ${q.id === ed.cuenta ? 'selected' : ''}>${e(q.corto)} (@${e(q.usuario)})</option>`).join('')}</select></label>` : `<p class="sv">Para ${e(c.corto)}, @${e(c.usuario)}</p>`}
 <div class="mds">${ed.medios.map((m, i) => `<figure><img src="${m.mini}" alt="${m.v ? 'Vídeo' : 'Foto'} ${i + 1}">${m.v ? `<span class="sello">${Math.round(m.dura)} s</span>` : ''}<button type="button" data-e="fuera" data-x="${i}" aria-label="Quitar ${m.v ? 'vídeo' : 'foto'} ${i + 1}">×</button></figure>`).join('')}<label class="bot ${n ? '' : 'p '}subir">${n ? 'Añadir más' : 'Elegir fotos o vídeos'}<input type="file" accept="image/*,video/*" multiple data-sube="medios"></label></div>
-<p class="sv" id="lee-aviso" role="status">Hasta ${MAX_F}, mezclados como quieras. Solo tuyos o con permiso, sin caras de menores.</p></section>
+<p class="sv" id="lee-aviso" role="status">Hasta ${MAX_F}, mezclados como quieras. Solo tuyos o con permiso, sin caras de menores.</p>${!n && clipsDe().some((x) => x.video) ? '<button type="button" class="bot" data-e="clips">Usar un clip de Buzzy</button>' : ''}</section>
 ${n ? `<section class="ia-caja"><h2>2. ¿Quién escribe los textos?</h2><label>¿Qué quieres contar? (opcional)<textarea data-k="idea" rows="2" maxlength="600" placeholder="Por ejemplo: que hacemos cumpleaños con torneo">${e(ed.idea)}</textarea></label><div class="acc"><button type="button" class="bot p" data-e="ia">Que lo haga Claude</button><button type="button" class="bot" data-a="ia-otra" data-x="chatgpt">Con ChatGPT</button><button type="button" class="bot" data-a="ia-otra" data-x="gemini">Con Gemini</button><button type="button" class="bot" data-a="datos-ia" data-c="${ed.cuenta}">Datos de mi negocio</button></div><p class="sv" id="ia-aviso" role="status">${espera?.t ? avisoIA() : 'Usan los planes que ya pagas. Preparan tres vídeos con sus textos. Si prefieres escribirlos tú, sigue abajo.'}</p></section>
 <section id="paso3"><h2>3. Elige uno o varios vídeos</h2><p class="sv">Toca uno para verlo y retocarlo. Marca varios con «Elegir» para programarlos de una vez.</p><div class="ops" role="group" aria-label="Propuestas">${ed.ops.map((q, i) => `<div class="opc"><button type="button" class="op" data-e="elige" data-x="${i}" aria-pressed="${i === ed.sel}">${q.tal ? `<img src="${ed.medios[0].mini}" alt="">` : `<canvas width="216" height="384" data-mini="${i}"></canvas>`}<b>${q.ia ? '<span class="sello bien">IA</span> ' : ''}${e(nombreOp(q))}</b><span class="sv">${detalle(q)}</span></button><button type="button" class="bot marca" data-e="marca" data-x="${i}" aria-pressed="${!!q.marca}" aria-label="Elegir ${e(nombreOp(q))}">${q.marca ? '✓ Elegido' : 'Elegir'}</button></div>`).join('')}</div><button type="button" class="bot" data-e="otras">Dame otras opciones</button></section>
 <section><h2>4. Retoca y publica</h2><div class="ed-final"><div class="ed-vista">${o.tal ? `<video class="clip" src="${ed.medios[0].url}" controls playsinline></video>` : `<canvas id="lienzo" width="${W}" height="${H}" role="img" aria-label="Vista previa del vídeo"></canvas><div class="acc fila-f"><button type="button" class="bot" data-e="tocar">Ver vídeo</button><input type="range" id="ed-t" min="0" max="1000" value="0" aria-label="Momento del vídeo"></div><p class="sv" id="ed-dura"></p>`}</div>
-<div class="ed-datos"><p class="nota repe" style="margin:0" ${repe() ? '' : 'hidden'}>${repe()}</p>${o.tal ? '' : `<fieldset><legend>Textos y orden</legend><ol class="efs">${tira()}</ol></fieldset>
-<label>Frase final (opcional)<input data-k="cierre" maxlength="90" value="${e(g.cierre)}" placeholder="Por ejemplo: Escríbenos y te contamos"></label>${g.esc.some((f) => f.m.v) ? `<label class="pag"><input type="checkbox" data-k="sonido" ${ed.sonido ? 'checked' : ''}><span>Dejar el sonido de los vídeos<br><span class="sv">La música también tiene que ser tuya. Aquí se ve sin sonido; en el resultado sí se oye.</span></span></label>` : ''}
+<div class="ed-datos"><p class="nota repe" style="margin:0" ${repe() ? '' : 'hidden'}>${repe()}</p>${o.tal ? '' : `<div class="bz"><h3>Anima tus fotos con Buzzy</h3><p class="sv">Las convierte en vídeo con movimiento de cine. Gasta créditos de tu Buzzy: verás cuántos antes de aceptar.</p><div class="acc"><button type="button" class="bot p" data-e="buzzy">Animar con Buzzy</button>${clipsDe().length ? '<button type="button" class="bot" data-e="clips">Mis clips</button>' : ''}</div><p class="sv" id="bz-aviso" role="status">${avisoBz()}</p></div><fieldset><legend>Textos y orden</legend><ol class="efs">${tira()}</ol></fieldset>
+<label>Frase final (opcional)<input data-k="cierre" maxlength="90" value="${e(g.cierre)}" placeholder="Por ejemplo: Escríbenos y te contamos"></label>${g.esc.some(suena) ? `<label class="pag"><input type="checkbox" data-k="sonido" ${ed.sonido ? 'checked' : ''}><span>Dejar el sonido de los vídeos<br><span class="sv">La música también tiene que ser tuya. Aquí se ve sin sonido; en el resultado sí se oye.</span></span></label>` : ''}
 <details class="ajustes"><summary>Cambiar estilo, color y movimiento</summary><fieldset><legend>Estilo</legend>${chips('estilo', ESTILOS, o.estilo)}</fieldset><fieldset><legend>Movimiento de las fotos</legend>${chips('mover', MOVER, o.mover)}</fieldset><fieldset><legend>Cambio entre escenas</legend>${chips('paso', PASOS, o.paso)}</fieldset><fieldset><legend>Ritmo</legend>${chips('ritmo', RITMO, o.ritmo)}</fieldset><label>Color<input type="color" data-k="color" value="${o.color}"></label></details>`}
 <label>Texto de la publicación<textarea data-k="texto" rows="6" maxlength="2200" placeholder="Lo que se lee debajo del vídeo, con sus hashtags">${e(g.texto)}</textarea></label>${o.ia ? '<p class="sv">Lo ha escrito la IA. Comprueba precios, horarios y contacto antes de publicar.</p>' : ''}
-<label class="pag"><input type="checkbox" data-k="ia" ${ed.ia ? 'checked' : ''}><span>Lleva imágenes hechas con IA<br><span class="sv">Solo si las propias fotos o vídeos están creados con IA. TikTok lo indicará.</span></span></label>
+<label class="pag"><input type="checkbox" data-k="ia" ${conBuzzy(o) ? 'checked disabled' : ed.ia ? 'checked' : ''}><span>Lleva imágenes hechas con IA<br><span class="sv">${conBuzzy(o) ? 'Lleva clips de Buzzy, así que TikTok lo indicará siempre.' : 'Solo si las propias fotos o vídeos están creados con IA. TikTok lo indicará.'}</span></span></label>
 ${cuandoHtml()}
 <button class="bot p" id="ed-ya">${botonEd()}</button><p class="sv" id="ed-aviso" role="status"></p></div></div></section>` : ''}</form>`;
 }
@@ -262,7 +322,7 @@ function anima() {
 }
 async function muestra() {
   const c = $('#lienzo'); if (!c) { if ($('[data-mini]') && !bucle) anima(); return; } if (!bucle) anima(); const o = act(), s = total(o), t = Math.min(tVista, Math.max(0, s - .01)), yo = ++turno, d = donde(o, t), f = o.g.esc[d.i], x = c.getContext('2d', { alpha: false });
-  $('#ed-dura').textContent = `Dura ${num(Math.round(s))} segundos${ed.sonido && o.g.esc.some((q) => q.m.v) ? '' : ', sin sonido'}.`; if (tocando) $('#ed-t').value = s ? tVista / s * 1000 : 0;
+  $('#ed-dura').textContent = `Dura ${num(Math.round(s))} segundos${ed.sonido && o.g.esc.some(suena) ? '' : ', sin sonido'}.`; if (tocando) $('#ed-t').value = s ? tVista / s * 1000 : 0;
   if (f?.m.v) { if (tocando) { if (f.m.v.paused) { f.m.v.currentTime = f.ini + d.u; f.m.v.play().catch(() => {}); } } else { await salta(f.m.v, Math.min(f.m.dura - .03, f.ini + d.u)); if (yo !== turno || haciendo) return; } }
   if (tocando) for (const q of o.g.esc) if (q.m.v && q !== f && !q.m.v.paused) q.m.v.pause(); dibuja(x, t, o);
 }
@@ -276,7 +336,7 @@ const irA = (i) => { const T = tiempos(act()); tVista = T.slice(0, i).reduce((a,
 const suelta = () => { ed?.medios.forEach((m) => m.url && URL.revokeObjectURL(m.url)); };
 
 async function crea() {
-  if (haciendo || !ed?.medios.length) return toast('Añade alguna foto o vídeo.'); const c = cta(ed.cuenta), cuando = ed.cuando, ia = ed.ia, varios = marcadas().length > 0, l = varios ? marcadas() : [act()], n = l.length;
+  if (haciendo || !ed?.medios.length) return toast('Añade alguna foto o vídeo.'); const c = cta(ed.cuenta), cuando = ed.cuando, varios = marcadas().length > 0, l = varios ? marcadas() : [act()], n = l.length;
   const mal = (o, t, foco) => { ed.sel = ed.ops.indexOf(o); repinta(); if (foco) $('[data-k=texto]').focus(); toast(t); }, de = (o) => (n > 1 ? ` de «${nombreOp(o)}»` : ''), textos = new Map(), fechas = new Map();
   for (const o of l) {
     const t = o.g.texto.trim(); if (!t) return mal(o, `Escribe el texto de la publicación${de(o)}.`, true); if (textos.has(t)) return mal(o, `El texto${de(o)} es igual al de otro. Cámbialo para no repetir.`, true); textos.set(t, o);
@@ -292,7 +352,7 @@ async function crea() {
       const r = o.tal ? await talCual() : await haceVideo(o, (p) => di(`Haciendo el vídeo${van}… ${Math.round(p * 100)} %. No cierres la app.`));
       if (r.video.size > 50 * MB) throw new Error('grande'); di(`Subiendo el vídeo${van}…`); const s = await pide(c, '', { accion: 'subida' });
       await Promise.all([[s.video, r.video, 'video/mp4'], [s.portada, r.portada, 'image/jpeg']].map(async ([u, body, tipo]) => { const q = await fetch(u, { method: 'PUT', headers: { 'Content-Type': tipo }, body }); if (!q.ok) throw new Error('subida'); }));
-      di('Guardando…'); await pide(c, '', { accion: 'crear', archivo: s.archivo, texto: o.g.texto.trim(), con_ia: ia, fecha: fechas.get(o), aprobar: cuando !== 'borrador', estilo: o.estilo }); hechos++; o.hecho = true; mudo ||= r.mudo;
+      di('Guardando…'); await pide(c, '', { accion: 'crear', archivo: s.archivo, texto: o.g.texto.trim(), con_ia: ed.ia || conBuzzy(o), fecha: fechas.get(o), aprobar: cuando !== 'borrador', estilo: o.estilo }); hechos++; o.hecho = true; mudo ||= r.mudo;
     }
     suelta(); ed = null; tVista = 0; haciendo = false; cambios++; vista = 'proximas'; filtro = c.id; scrollTo(0, 0); await carga();
     toast((n > 1 ? (cuando === 'borrador' ? `${n} borradores guardados. No salen hasta que los apruebes.` : `${n} vídeos programados. Salen solos, cada uno en su día.`) : cuando === 'ya' ? `Enviado a ${c.corto}. TikTok tarda unos minutos en enseñarlo.` : cuando === 'fecha' ? 'Programado. Saldrá solo a su hora.' : 'Borrador guardado. No sale hasta que lo apruebes.') + (mudo ? ' Va sin sonido: no se ha podido leer el del vídeo.' : ''));
@@ -304,7 +364,7 @@ async function crea() {
 document.addEventListener('submit', (ev) => { if (ev.target.id === 'editor') { ev.preventDefault(); crea(); } });
 document.addEventListener('click', (ev) => {
   const b = ev.target.closest?.('#editor [data-e]'); if (!b || haciendo) return; const k = b.dataset.e, x = b.dataset.x, i = +x, o = act(), l = o?.g.esc;
-  if (k === 'tocar') return toca(); if (k === 'ia') return pideIA();
+  if (k === 'tocar') return toca(); if (k === 'ia') return pideIA(); if (k === 'buzzy') return abreBz(); if (k === 'clips') return listaBz();
   if (k === 'marca') { marca(ed.ops[i]); ed.sel = i; tVista = 0; return repinta(); }
   if (k === 'elige') { ed.sel = i; tVista = 0; return repinta(); } if (k === 'otras') { ed.vuelta++; ed.sel = ed.ops.findIndex((q) => !fija(q)); propon(); tVista = 0; return repinta(); }
   if (k === 'fuera') { para(); const m = ed.medios.splice(i, 1)[0]; if (m.url) URL.revokeObjectURL(m.url); for (const g of guiones()) g.esc = g.esc.filter((f) => f.m !== m); ed.ops = ed.ops.filter((q) => !fija(q) || q.g.esc.length); ed.sel = Math.min(ed.sel, ed.ops.length - 1); tVista = 0; propon(); return repinta(); }
