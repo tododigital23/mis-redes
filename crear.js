@@ -2,9 +2,9 @@
 // Crear: subes fotos y vídeos, la app enseña varias propuestas ya montadas (o las prepara la IA), eliges, retocas y publicas.
 // El vídeo se hace en este mismo navegador. A internet solo sale el resultado al publicar y, si pides ayuda a la IA, copias pequeñas de las fotos.
 const W = 1080, H = 1920, FPS = 30, MAX_F = 10, MB = 1e6;
-const ESTILOS = { limpio: 'Limpio', cartel: 'Cartel', revista: 'Revista', marco: 'Marco', papel: 'Papel', franja: 'Franja' };
-const MOVER = { acercar: 'Acercar', alejar: 'Alejar', lado: 'De lado', quieto: 'Quieta' }, PASOS = { fundido: 'Fundido', desliza: 'Deslizar', cortina: 'Cortina', corte: 'Corte' }, RITMO = { 2: 'Rápido', 3: 'Normal', 4.5: 'Tranquilo' };
-const VER = { c: 'Centro', a: 'Arriba o izquierda', b: 'Abajo o derecha', todo: 'Entera' }, RIA = { rapido: 2, normal: 3, tranquilo: 4.5 };
+const ESTILOS = { ritmo: 'Palabra a palabra', gigante: 'Letras gigantes', detalle: 'Señala el detalle', relleno: 'Contorno', marcador: 'Rotulador', cine: 'Cine' };
+const MOVER = { auto: 'Variado', golpe: 'Golpe de zoom', acercar: 'Acercar', alejar: 'Alejar', lado: 'De lado', quieto: 'Quieta' }, PASOS = { auto: 'Variados', corte: 'Corte seco', latigo: 'Latigazo', zoom: 'Zoom', destello: 'Destello', fundido: 'Fundido' }, TONO = { vivo: 'Vivo', natural: 'Original', calido: 'Cálido', frio: 'Frío' }, RITMO = { 2: 'Rápido', 3: 'Normal', 4.5: 'Tranquilo' };
+const VER = { c: 'Centro', a: 'Arriba o izquierda', b: 'Abajo o derecha', todo: 'Entera' };
 // g = guion (escenas, frase final y texto). Las propuestas de la app comparten guion; cada una de la IA trae el suyo
 const nuevoEd = () => ({ cuenta: '', medios: [], base: { esc: [], cierre: '', texto: '' }, ops: [], sel: 0, vuelta: 0, idea: '', ia: false, sonido: true, orden: false, cuando: 'ya', dia: clave(Date.now() + 864e5), hora: 16 });
 let ed = null, op = null, tocando = 0, tVista = 0, haciendo = false, bucle = 0, turno = 0;
@@ -32,69 +32,113 @@ function marca(o) {
 }
 function propon() {
   if (!ed) return; const u = usados(ed.cuenta), n = ed.vuelta, l = Object.keys(ESTILOS), v = (x) => (u.indexOf(x) < 0 ? 99 : u.indexOf(x)), orden = [...l].sort((a, b) => v(b) - v(a)); // primero, lo que hace más que no usa
-  const colores = [...new Set([...ed.medios.map(colorDe).filter(Boolean), ...PALETA])], gira = (o, i) => Object.keys(o)[(i + n) % Object.keys(o).length], antes = act();
-  const mias = [0, 1, 2, 3].map((i) => ({ g: gira1(i + n), estilo: orden[(i + n * 4) % 6], mover: gira(MOVER, i), paso: gira(PASOS, i + (n >> 1)), ritmo: [2, 3, 2, 4.5][(i + n) % 4], color: colores[(i + n * 2) % colores.length] }));
-  const m = ed.medios[0], tal = ed.medios.length === 1 && m.v && !m.buzzy && m.archivo.type === 'video/mp4' && m.archivo.size <= 50 * MB ? [{ g: gira1(0), tal: true, estilo: '' }] : [];
+  const colores = [...new Set([...ed.medios.map(colorDe).filter(Boolean), ...PALETA])], antes = act();
+  const mias = [0, 1, 2, 3].map((i) => ({ g: gira1(i + n), estilo: orden[(i + n * 4) % 6], mover: 'auto', paso: 'auto', tono: 'vivo', ritmo: [2, 3, 2, 4.5][(i + n) % 4], color: colores[(i + n * 2) % colores.length] }));
+  const m = ed.medios[0], tal = ed.medios.length === 1 && m.v && m.archivo.type === 'video/mp4' && m.archivo.size <= 50 * MB ? [{ g: gira1(0), tal: true, estilo: '' }] : [];
   ed.ops = [...ed.ops.filter(fija), ...mias, ...tal]; ed.sel = antes && fija(antes) ? Math.max(0, ed.ops.indexOf(antes)) : ed.ops.findIndex((o) => !fija(o));
 }
-const nombreOp = (o) => o.nombre || (o.tal ? 'Tal cual' : ESTILOS[o.estilo]), detalle = (o) => (o.tal ? 'Tu vídeo sin cambios' : `${o.ia ? `${ESTILOS[o.estilo]}, ` : ''}${RITMO[o.ritmo].toLowerCase()}`);
+const nombreOp = (o) => o.nombre || (o.tal ? 'Tal cual' : ESTILOS[o.estilo]), detalle = (o) => (o.tal ? 'Tu vídeo sin cambios' : `${o.ia ? `${ESTILOS[o.estilo]}, ` : ''}${plural(o.g.esc.length, 'plano', 'planos')}, ${Math.round(total(o))} s`);
 
 // ---------- dibujo. Cada fotograma depende solo del instante ----------
-const suave = (x) => { const t = Math.min(1, Math.max(0, x)); return 1 - (1 - t) ** 3; };
+// El vídeo ocupa siempre toda la pantalla y nada lo tapa ni lo oscurece: lo que se mueve es la cámara, los cortes y el texto
+const lim = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x)), suave = (x) => 1 - (1 - lim(x)) ** 3, rebote = (x) => { const t = lim(x) - 1; return 1 + 2.4 * t ** 3 + 1.4 * t ** 2; };
 const claro = (c) => { const [r, g, b] = [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16)); return r * .299 + g * .587 + b * .114 > 150; };
-// En las miniaturas, los vídeos se ven como un folioscopio de pocos fotogramas
-const imagen = (m, s, mini) => (!m.v ? m.img : mini ? m.cuadros[Math.min(m.cuadros.length - 1, Math.round(s / m.dura * (m.cuadros.length - 1)))] : m.v);
-function foto(x, f, a, o, w, h, k, u, mini) {
-  const m = f.m, i = imagen(m, f.ini + u, mini), iw = i.videoWidth || i.width, ih = i.videoHeight || i.height, mv = m.v ? 'quieto' : op.mover, z = f.ver === 'todo' ? 1 : mv === 'acercar' ? 1 + .12 * k : mv === 'alejar' ? 1.12 - .12 * k : mv === 'lado' ? 1.14 : 1;
-  x.save(); x.beginPath(); x.rect(a, o, w, h); x.clip();
-  const cubre = (im, wi, hi, s, px, py) => { const e0 = Math.max(w / wi, h / hi) * s; x.drawImage(im, a + (w - wi * e0) * px, o + (h - hi * e0) * py, wi * e0, hi * e0); };
-  if (f.ver === 'todo') { cubre(m.fondo, m.fondo.width, m.fondo.height, 1.1, .5, .5); x.fillStyle = '#0006'; x.fillRect(a, o, w, h); const e1 = Math.min(w / iw, h / ih); x.drawImage(i, a + (w - iw * e1) / 2, o + (h - ih * e1) / 2, iw * e1, ih * e1); } else {
-    const q = f.ver === 'a' ? 0 : f.ver === 'b' ? 1 : .5; cubre(i, iw, ih, z, mv === 'lado' ? Math.min(1, Math.max(0, q + (k - .5) * .3)) : q, q);
-  }
-  x.restore();
+// Qué segundo del original se ve en cada instante de la escena. «rampa»: entra a cámara rápida y frena
+const largo = (f) => Math.max(.4, Math.min(f.dura, f.m.dura - f.ini)), rampa = (f) => f.vel === 'rampa' && largo(f) > 1.6;
+const enPantalla = (f) => (f.vel === 'rapida' ? largo(f) / 1.8 : rampa(f) ? largo(f) - .5 : largo(f));
+const fuente = (f, u) => Math.min(f.m.dura - .03, f.ini + (f.vel === 'rapida' ? u * 1.8 : rampa(f) ? (u < .5 ? 3 * u - 2 * u * u : u + .5) : u)), marcha = (f, u) => (f.vel === 'rapida' ? 1.8 : rampa(f) && u < .5 ? 3 - 4 * u : 1);
+// En las miniaturas, los vídeos se ven como un folioscopio de pocos fotogramas. La escena que se va usa su último fotograma guardado
+const cuadro = (m, s) => m.cuadros[Math.min(m.cuadros.length - 1, Math.round(s / m.dura * (m.cuadros.length - 1)))];
+const imagen = (f, u, mini, viva) => (!f.m.v ? f.m.img : mini ? cuadro(f.m, fuente(f, u)) : viva ? f.el || f.m.v : f.fin?.k === claveFin(f) ? f.fin.c : cuadro(f.m, fuente(f, u)));
+const claveFin = (f) => `${f.ini}|${f.dura}|${f.vel}`, CAMARAS = ['golpe', 'acercar', 'lado', 'alejar'], ENTRADAS = ['corte', 'latigo', 'corte', 'zoom'];
+const camara = (o, i) => o.g.esc[i].cam || (o.mover === 'auto' ? CAMARAS[i % 4] : o.mover), entraDe = (o, i) => (o.g.esc[i]?.entra) || (o.paso === 'auto' ? (i === o.g.esc.length ? 'fundido' : ENTRADAS[i % 4]) : o.paso);
+const TONOS = { natural: '', vivo: 'contrast(1.07) saturate(1.16)', calido: 'contrast(1.05) saturate(1.12) sepia(.1)', frio: 'contrast(1.07) saturate(1.05) hue-rotate(6deg)' };
+// Pinta la imagen a pantalla completa y devuelve dónde ha quedado el punto importante
+function plano(x, i, u, dur, mini, viva) {
+  const f = op.g.esc[i], im = imagen(f, u, mini, viva), iw = im.videoWidth || im.width, ih = im.videoHeight || im.height, k = lim(u / dur), c = camara(op, i), todo = f.ver === 'todo', fx = f.fx ?? { a: 0, b: 1 }[f.ver] ?? .5, fy = f.fy ?? { a: 0, b: 1 }[f.ver] ?? .5;
+  let z = c === 'acercar' ? 1 + .13 * k : c === 'alejar' ? 1.15 - .13 * k : c === 'golpe' ? 1.01 + .15 * rebote((u - .18) / .3) * (u > .18) + .03 * k : c === 'detalle' ? 1.38 + .06 * k : c === 'lado' ? 1.13 : 1; if (!i) z += .22 * (1 - suave(u / .4)); // el primer instante entra con fuerza
+  x.save(); if (!mini && TONOS[op.tono]) x.filter = TONOS[op.tono]; x.imageSmoothingQuality = 'high';
+  if (todo) { const b = f.m.fondo, e0 = Math.max(W / b.width, H / b.height) * 1.1; x.drawImage(b, (W - b.width * e0) / 2, (H - b.height * e0) / 2, b.width * e0, b.height * e0); x.filter = 'none'; x.fillStyle = '#0006'; x.fillRect(0, 0, W, H); if (!mini && TONOS[op.tono]) x.filter = TONOS[op.tono]; }
+  const e1 = (todo ? Math.min(W / iw, H / ih) : Math.max(W / iw, H / ih)) * z, w = iw * e1, h = ih * e1, dx = c === 'lado' ? (k - .5) * (w - W) * .9 * (i % 2 ? 1 : -1) : 0, a = w <= W ? (W - w) / 2 : lim(W / 2 - fx * w + dx, W - w, 0), o = h <= H ? (H - h) / 2 : lim(H / 2 - fy * h, H - h, 0);
+  x.drawImage(im, a, o, w, h); x.restore(); return [a + fx * w, o + fy * h];
 }
 // Parte el texto en líneas y baja la letra hasta que quepa
-function lineas(x, t, letra, w, h, tam, min = 44) {
+function lineas(x, t, letra, w, h, tam, min = 44, alto = 1.12) {
   for (let s = tam; ; s -= 4) {
     x.font = letra(s); const l = []; let y = '';
     for (const p of t.split(/\s+/)) { if (y && x.measureText(`${y} ${p}`).width > w) { l.push(y); y = p; } else y = y ? `${y} ${p}` : p; } l.push(y);
-    if (s <= min || (l.length * s * 1.15 <= h && l.every((q) => x.measureText(q).width <= w))) return { l, s, alto: l.length * s * 1.15 };
+    if (s <= min || (l.length * s * alto <= h && l.every((q) => x.measureText(q).width <= w))) return { l, s, alto: l.length * s * alto };
   }
 }
 const SANS = '"Segoe UI",system-ui,-apple-system,Roboto,Helvetica,Arial,sans-serif', SERIF = 'Georgia,"Times New Roman",serif';
-const L = { limpio: (s) => `800 ${s}px ${SANS}`, cartel: (s) => `900 ${s}px ${SANS}`, revista: (s) => `700 ${s}px ${SERIF}`, marco: (s) => `800 ${s}px ${SANS}`, papel: (s) => `italic 700 ${s}px ${SERIF}`, franja: (s) => `900 ${s}px ${SANS}` };
+const L = { ritmo: [900, 128, SANS], gigante: [900, 230, SANS], detalle: [800, 78, SANS], relleno: [900, 176, SANS], marcador: [800, 108, SANS], cine: [700, 118, SERIF] }, MAYUS = ['gigante', 'relleno'];
 // Zona segura de TikTok: los botones tapan la derecha y el texto de la publicación, la parte de abajo
-const X0 = 80, ANCHO = 820;
-function escribe(x, t, v, color, { y, alto, tam, centro: ce, caja: cj, abajo, medio = ce }) {
-  t = (t || '').trim(); if (!t) return; const est = op.estilo, r = lineas(x, est === 'cartel' ? t.toLocaleUpperCase('es') : t, L[est], ANCHO, alto, tam), y0 = abajo ? y + alto - r.alto : medio ? y + (alto - r.alto) / 2 : y;
-  x.save(); x.globalAlpha *= v; x.translate(0, (1 - v) * 50); x.textBaseline = 'middle'; x.textAlign = ce ? 'center' : 'left'; const px = ce ? X0 + ANCHO / 2 : X0;
-  r.l.forEach((q, i) => { const cy = y0 + (i + .5) * r.s * 1.15; if (cj) { const w = x.measureText(q).width + 48; x.fillStyle = cj; x.fillRect(ce ? px - w / 2 : px - 24, cy - r.s * .58, w, r.s * 1.16); } x.fillStyle = color; x.fillText(q, px, cy); }); x.restore();
+const X0 = 80, ANCHO = 820, SITIO = { arriba: 250, centro: 700, abajo: 1080 }, ALTO = 430, limpia1 = (p) => p.toLocaleLowerCase('es').replace(/[^\p{L}\p{N}]/gu, '');
+const sombra = (x, n = 1) => { x.shadowColor = '#000b'; x.shadowBlur = 34 * n; x.shadowOffsetY = 5; }, cajaR = (x, a, b, w, h, r) => { x.beginPath(); x.roundRect ? x.roundRect(a, b, w, h, r) : x.rect(a, b, w, h); x.fill(); };
+function escribe(x, texto, u, { sitio = 'abajo', marca = '', punto = null } = {}) {
+  let t = (texto || '').trim(); if (!t) return; const S = L[op.estilo] ? op.estilo : 'ritmo', [peso, tam, fam] = L[S], letra = (s) => `${peso} ${s}px ${fam}`, c = op.color, sobre = claro(c) ? '#14181b' : '#fff', apretado = MAYUS.includes(S) ? .98 : 1.14; if (MAYUS.includes(S)) t = t.toLocaleUpperCase('es');
+  const r = lineas(x, t, letra, S === 'detalle' ? 640 : ANCHO, ALTO, tam, 44, apretado), s = r.s, izq = ['gigante', 'marcador', 'cine'].includes(S), y0 = SITIO[sitio] + (sitio === 'arriba' ? 0 : sitio === 'abajo' ? ALTO - r.alto : (ALTO - r.alto) / 2), clave1 = limpia1(marca) || limpia1(t.split(/\s+/).reduce((a, b) => (limpia1(b).length > limpia1(a).length ? b : a)));
+  x.save(); x.font = letra(s); x.textBaseline = 'middle'; x.textAlign = 'left'; const hueco = x.measureText(' ').width; let n = 0, marcada = false;
+  if (S === 'detalle') { // una etiqueta que sale del detalle que señala
+    const w = Math.max(...r.l.map((q) => x.measureText(q).width)) + 64, h = r.alto + 44, a = X0 + (ANCHO - w) / 2, p = punto, v = suave((u - (p ? .25 : .08)) / .3), y1 = p ? (p[1] > 900 ? Math.max(260, p[1] - 330 - h) : Math.min(1480 - h, p[1] + 330)) : y0;
+    if (p) { const g = suave(u / .3), px = lim(p[0], 110, W - 110), py = lim(p[1], 260, 1420), cx = a + w / 2, cy = y1 > py ? y1 : y1 + h, z = suave((u - .1) / .25); x.lineWidth = 7; x.strokeStyle = '#fff'; sombra(x, .5); x.beginPath(); x.arc(px, py, 74 - 26 * g + 5 * Math.sin(u * 5), 0, 7); x.stroke(); x.fillStyle = c; x.beginPath(); x.arc(px, py, 15 * g, 0, 7); x.fill(); const d = Math.hypot(cx - px, cy - py) || 1, ax = px + (cx - px) / d * 52, ay = py + (cy - py) / d * 52; x.beginPath(); x.moveTo(ax, ay); x.lineTo(ax + (cx - ax) * z, ay + (cy - ay) * z); x.stroke(); }
+    if (v > 0) { x.globalAlpha *= v; x.translate(0, (1 - v) * 40); sombra(x); x.fillStyle = c; cajaR(x, a, y1, w, h, 26); x.shadowColor = 'transparent'; x.fillStyle = sobre; r.l.forEach((q, i) => x.fillText(q, a + (w - x.measureText(q).width) / 2, y1 + 22 + (i + .52) * s * apretado)); } return x.restore();
+  }
+  r.l.forEach((q, i) => {
+    const cy = y0 + (i + .5) * s * apretado, wl = x.measureText(q).width; let px = izq ? X0 : X0 + (ANCHO - wl) / 2;
+    if (S === 'gigante') { const v = suave((u - .05 - i * .09) / .34); if (v > 0) { x.save(); x.beginPath(); x.rect(0, cy - s * .56, W, s * 1.12); x.clip(); sombra(x, .8); x.fillStyle = '#fff'; x.fillText(q, px, cy + (1 - v) * s * 1.1); x.restore(); } return; }
+    if (S === 'relleno') { const v = suave((u - .1 - i * .16) / .5), a = suave(u / .2); x.save(); x.globalAlpha *= a; x.lineJoin = 'round'; x.lineWidth = Math.max(5, s * .045); x.strokeStyle = '#fff'; sombra(x, .7); x.strokeText(q, px, cy); x.shadowColor = 'transparent'; x.beginPath(); x.rect(px - 10, cy - s * .62, (wl + 20) * v, s * 1.24); x.clip(); x.fillStyle = '#fff'; x.fillText(q, px, cy); x.restore(); return; }
+    for (const p of q.split(' ')) {
+      const w = x.measureText(p).width, es = !marcada && limpia1(p) === clave1, d = u - .04 - n++ * (S === 'cine' ? .11 : .085); if (es) marcada = true;
+      if (d > 0) {
+        x.save(); const v = suave(d / .26);
+        if (S === 'ritmo') { const z = .55 + .45 * rebote(d / .24); x.globalAlpha *= lim(d / .08); x.translate(px + w / 2, cy); x.scale(z, z); if (es) { x.rotate(-.025); sombra(x, .7); x.fillStyle = c; cajaR(x, -w / 2 - 22, -s * .56, w + 44, s * 1.12, 20); x.shadowColor = 'transparent'; } else sombra(x); x.fillStyle = es ? sobre : '#fff'; x.fillText(p, -w / 2, s * .02); }
+        if (S === 'marcador') { x.globalAlpha *= v; if (es) { x.fillStyle = c; x.fillRect(px - 10, cy - s * .5, (w + 20) * suave((d - .12) / .3), s * 1.02); } else sombra(x); x.fillStyle = es && d > .2 ? sobre : '#fff'; x.fillText(p, px, cy + (1 - v) * 34); }
+        if (S === 'cine') { x.globalAlpha *= suave(d / .5); sombra(x); x.fillStyle = '#fff'; x.fillText(p, px, cy + (1 - suave(d / .5)) * 22); }
+        x.restore();
+      }
+      px += w + hueco;
+    }
+  });
+  if (S === 'cine') { sombra(x, .5); x.fillStyle = c; x.fillRect(X0, y0 - 38, 170 * suave((u - .1) / .6), 8); } x.restore();
 }
-function escena(x, i, t, dur, mini) {
-  const f = op.g.esc[i], k = Math.min(1, t / dur), v = i ? suave((t - .25) / .45) : 1, c = op.color, sobre = claro(c) ? '#14181b' : '#fff', S = op.estilo, tx = f?.texto.trim(), F = (a, o, w, h) => foto(x, f, a, o, w, h, k, t, mini);
-  if (!f) { x.fillStyle = c; x.fillRect(0, 0, W, H); x.save(); x.fillStyle = sobre; x.globalAlpha *= .14; x.beginPath(); x.arc(W * .9, H * .14, 260 + 30 * k, 0, 7); x.fill(); x.beginPath(); x.arc(0, H * .86, 340 + 30 * k, 0, 7); x.fill(); x.restore(); return escribe(x, op.g.cierre, v, sobre, { y: 420, alto: 900, tam: S === 'cartel' ? 150 : 118, centro: S !== 'revista' && S !== 'limpio', medio: 1 }); }
-  if (S === 'limpio') { F(0, 0, W, H); if (tx) { const g = x.createLinearGradient(0, 700, 0, H); g.addColorStop(0, '#0000'); g.addColorStop(.6, '#000b'); g.addColorStop(1, '#000d'); x.fillStyle = g; x.fillRect(0, 700, W, H - 700); } escribe(x, tx, v, '#fff', { y: 900, alto: 560, tam: 104, abajo: 1 }); }
-  if (S === 'cartel') { F(0, 0, W, H); if (tx) { x.fillStyle = '#0005'; x.fillRect(0, 0, W, H); } escribe(x, tx, v, sobre, { y: 460, alto: 820, tam: 136, centro: 1, caja: c }); }
-  if (S === 'revista') { x.fillStyle = '#f5f1e8'; x.fillRect(0, 0, W, H); F(0, 0, W, tx ? 1060 : H); if (tx) { x.fillStyle = c; x.fillRect(X0, 1110, 150 * v, 10); } escribe(x, tx, v, '#1b1a17', { y: 1145, alto: 340, tam: 96 }); }
-  if (S === 'marco') { x.fillStyle = c; x.fillRect(0, 0, W, H); const h = tx ? 1000 : 1240; x.fillStyle = '#fff'; x.fillRect(80, 200, 920, h + 40); F(100, 220, 880, h); escribe(x, tx, v, sobre, { y: 1280, alto: 230, tam: 92 }); }
-  if (S === 'papel') { x.fillStyle = '#ece4d4'; x.fillRect(0, 0, W, H); x.save(); x.translate(W / 2, 760); x.rotate((i % 2 ? 1 : -1) * .035); x.shadowColor = '#0005'; x.shadowBlur = 50; x.shadowOffsetY = 20; x.fillStyle = '#fff'; x.fillRect(-440, -540, 880, 1080); x.shadowColor = 'transparent'; F(-400, -500, 800, 930); x.fillStyle = c; x.globalAlpha *= .75; x.fillRect(-120, -575, 240, 70); x.restore(); escribe(x, tx, v, '#2a251d', { y: 1340, alto: 200, tam: 88, centro: 1 }); }
-  if (S === 'franja') { F(0, 0, W, H); if (tx) { x.save(); x.fillStyle = c; x.translate(-(1 - v) * W, 0); x.beginPath(); x.moveTo(0, 1010); x.lineTo(W, 930); x.lineTo(W, 1440); x.lineTo(0, 1520); x.fill(); x.restore(); } escribe(x, tx, v, sobre, { y: 1055, alto: 350, tam: 104, medio: 1 }); }
+const nieblas = {};
+function escena(x, i, u, dur, mini, viva = true) {
+  const f = op.g.esc[i]; if (f) { const p = plano(x, i, u, dur, mini, viva); return escribe(x, f.texto, u, { sitio: f.sitio, marca: f.marca, punto: f.fx === undefined || f.ver === 'todo' ? null : p }); }
+  // la frase final va sobre el último plano, desenfocado
+  const n = op.g.esc.length - 1, q = op.g.esc[n], im = q ? imagen(q, tiempos(op)[n], mini, false) : null;
+  if (im) { // se encoge y se agranda poco a poco: así el desenfoque sale suave en cualquier navegador
+    let a = null; for (const w of [135, 45, 18, 36, 72, 144, 288]) { const c = nieblas[w + (a ? 'b' : 'a')] ||= Object.assign(document.createElement('canvas'), { width: w, height: Math.round(w * 16 / 9) }), y = c.getContext('2d'), s = a || im, e0 = Math.max(c.width / (s.videoWidth || s.width), c.height / (s.videoHeight || s.height)), k = (s.videoWidth || s.width) * e0, l = (s.videoHeight || s.height) * e0; y.imageSmoothingQuality = 'high'; y.drawImage(s, (c.width - k) / 2, (c.height - l) / 2, k, l); a = c; }
+    x.imageSmoothingQuality = 'high'; const z = 1.1 + .06 * u / dur; x.drawImage(a, W * (1 - z) / 2, H * (1 - z) / 2, W * z, H * z);
+  }
+  x.fillStyle = im ? '#0005' : '#14181b'; x.fillRect(0, 0, W, H); const antes = op; if (op.estilo === 'detalle') op = { ...op, estilo: 'ritmo' };
+  escribe(x, op.g.cierre, u, { sitio: 'centro' }); op = antes; const us = cta(ed?.cuenta)?.usuario; if (us) { x.save(); x.globalAlpha *= suave((u - .5) / .4); x.font = `600 50px ${SANS}`; x.textBaseline = 'middle'; x.textAlign = ['gigante', 'marcador', 'cine'].includes(op.estilo) ? 'left' : 'center'; x.fillStyle = '#fff'; x.fillText(`@${us}`, x.textAlign === 'left' ? X0 : X0 + ANCHO / 2, 1240); x.restore(); }
 }
 // Una foto dura lo que marca el ritmo, o más si su texto necesita más para leerse. Un vídeo dura el trozo elegido
-const lee = (t) => (t.trim() ? 1.1 + t.trim().split(/\s+/).length * .3 : 0), trozo = (f) => Math.max(.5, Math.min(f.dura, f.m.dura - f.ini));
+const lee = (t) => (t.trim() ? .9 + t.trim().split(/\s+/).length * .28 : 0);
 function tiempos(o) {
-  const l = o.g.esc.map((f) => (f.m.v ? trozo(f) : Math.max(o.ritmo, lee(f.texto)))); if (o.g.cierre.trim()) l.push(Math.max(o.ritmo, lee(o.g.cierre))); const s = l.reduce((a, b) => a + b, 0), hay = o.g.esc.some((f) => f.m.v); return s && s < 3 && !hay ? l.map((x) => x * 3 / s) : l;
+  const l = o.g.esc.map((f) => (f.m.v ? enPantalla(f) : Math.max(f.seg || o.ritmo, lee(f.texto)))); if (o.g.cierre.trim()) l.push(Math.max(1.8, lee(o.g.cierre) + .1)); const s = l.reduce((a, b) => a + b, 0), hay = o.g.esc.some((f) => f.m.v); return s && s < 3 && !hay ? l.map((x) => x * 3 / s) : l;
 }
 const total = (o) => tiempos(o).reduce((a, b) => a + b, 0);
 const donde = (o, t) => { const T = tiempos(o); let i = 0, a = 0; while (i < T.length - 1 && t >= a + T[i]) a += T[i++]; return { T, i, a, u: t - a }; };
-const aux = {};
+const aux = {}, DE = { latigo: .3, zoom: .3, destello: .3, fundido: .45 };
+// Media de varias copias desplazadas o ampliadas: el barrido de una cámara de verdad
+const barrido = (x, im, n, f) => { for (let j = 0; j < n; j++) { x.globalAlpha = 1 / (j + 1); f(j / n, (a, z) => x.drawImage(im, W * (1 - z) / 2 + a, H * (1 - z) / 2, W * z, H * z)); } x.globalAlpha = 1; };
 function dibuja(x, t, o, mini) {
-  op = o; const { T, i, u } = donde(o, t), p = o.paso === 'corte' ? 1 : suave(u / .5), K = x.canvas.width / W, limpia = (y) => { y.setTransform(K, 0, 0, K, 0, 0); y.globalAlpha = 1; };
-  limpia(x); if (!T.length) { x.fillStyle = '#222'; x.fillRect(0, 0, W, H); return; }
-  if (!i || p >= 1) return escena(x, i, u, T[i], mini);
-  escena(x, i - 1, T[i - 1], T[i - 1], mini); limpia(x);
-  const n = x.canvas.width; if (!aux[n]) { aux[n] = document.createElement('canvas'); aux[n].width = n; aux[n].height = x.canvas.height; } const y = aux[n].getContext('2d'); limpia(y); escena(y, i, u, T[i], mini);
-  if (o.paso === 'fundido') { x.globalAlpha = p; x.drawImage(aux[n], 0, 0, W, H); x.globalAlpha = 1; } else if (o.paso === 'desliza') x.drawImage(aux[n], W * (1 - p), 0, W, H); else { x.save(); x.beginPath(); x.rect(0, H * (1 - p), W, H * p); x.clip(); x.drawImage(aux[n], 0, 0, W, H); x.restore(); }
+  op = o; const { T, i, u } = donde(o, t), K = x.canvas.width / W, limpia = (y) => { y.setTransform(K, 0, 0, K, 0, 0); y.globalAlpha = 1; };
+  limpia(x); if (!T.length) { x.fillStyle = '#222'; x.fillRect(0, 0, W, H); return; } const tipo = i ? entraDe(o, i) : 'corte', d = Math.min(DE[tipo] || 0, T[i] / 2), p = d ? lim(u / d) : 1;
+  if (p >= 1) return escena(x, i, u, T[i], mini); if (tipo === 'destello') { escena(x, i, u, T[i], mini); x.fillStyle = `rgba(255,248,235,${.7 * (1 - p) ** 2})`; x.fillRect(0, 0, W, H); return; }
+  const n = x.canvas.width, hoja2 = (k) => { const c = aux[k + n] ||= Object.assign(document.createElement('canvas'), { width: n, height: x.canvas.height }); limpia(c.getContext('2d')); return c; }, A = hoja2('a'), B = hoja2('b'), N = mini ? 3 : 20; escena(A.getContext('2d'), i - 1, T[i - 1], T[i - 1], mini, false); escena(B.getContext('2d'), i, u, T[i], mini);
+  if (tipo === 'fundido') { x.drawImage(A, 0, 0, W, H); x.globalAlpha = suave(p); x.drawImage(B, 0, 0, W, H); x.globalAlpha = 1; return; }
+  if (tipo === 'latigo') { const s = p < .5 ? 4 * p ** 3 : 1 - (2 - 2 * p) ** 3 / 2, v = Math.sin(p * Math.PI) * 260; barrido(x, A, N, (j, pon) => pon(-W * s + v * (j - .5), 1)); x.save(); x.beginPath(); x.rect(Math.max(0, W * (1 - s)), 0, W, H); x.clip(); barrido(x, B, N, (j, pon) => pon(Math.max(W * (1 - s) - v * .5, W * (1 - s) + v * (j - .5)), 1)); x.restore(); return; }
+  if (p < .5) barrido(x, A, N, (j, pon) => pon(0, 1 + p * p * 2.4 + j * .22 * p)); else barrido(x, B, N, (j, pon) => pon(0, 1 + (1 - p) ** 2 * 1.6 + j * .24 * (1 - p)));
+}
+// Pone el vídeo en su instante. Cada vídeo tiene dos copias: mientras una se ve, la otra espera en el corte siguiente
+// Se apunta al centro del fotograma: justo en el borde, el navegador a veces da el anterior y el vídeo va a tirones
+const copia = (f, i) => (i % 2 && f.m.v2?.readyState > 1 ? f.m.v2 : f.m.v), coloca = async (f, i, u) => { f.el = copia(f, i); await salta(f.el, Math.min(f.m.dura - .02, fuente(f, u) + .008)); };
+// Guarda el último fotograma de cada escena, para que el cambio a la siguiente sea limpio
+async function fines(o) {
+  const T = tiempos(o); for (const [i, f] of o.g.esc.entries()) if (f.m.v && f.fin?.k !== claveFin(f) && (i === o.g.esc.length - 1 || !['corte', 'destello'].includes(entraDe(o, i + 1)))) { await salta(f.m.v, fuente(f, T[i])); f.fin = { k: claveFin(f), c: lienzoDe(f.m.v, f.m.v.videoWidth, f.m.v.videoHeight, 1600) }; }
 }
 
 // ---------- leer fotos y vídeos ----------
@@ -107,94 +151,60 @@ async function leeMedio(a) {
   try {
     await new Promise((ok, mal) => { v.onloadeddata = ok; v.onerror = () => mal(new Error('video')); setTimeout(() => mal(new Error('video')), 15000); });
     if (!v.videoWidth || !Number.isFinite(v.duration) || v.duration < .5) throw new Error('video');
-    const n = Math.min(10, Math.max(3, Math.ceil(v.duration))), cuadros = []; for (let i = 0; i < n; i++) { await salta(v, Math.min(v.duration - .05, v.duration * i / (n - 1))); cuadros.push(lienzoDe(v, v.videoWidth, v.videoHeight, 640)); } await salta(v, 0);
-    const c = cuadros[n >> 1]; return { v, url, archivo: a, buzzy: /^buzzy-/.test(a.name), dura: v.duration, cuadros, fondo: lienzoDe(c, c.width, c.height, 24), mini: lienzoDe(c, c.width, c.height, 200).toDataURL('image/jpeg', .8) };
+    const n = Math.min(16, Math.max(4, Math.ceil(v.duration * 1.5))), cuadros = []; for (let i = 0; i < n; i++) { await salta(v, Math.min(v.duration - .05, v.duration * i / (n - 1))); cuadros.push(lienzoDe(v, v.videoWidth, v.videoHeight, 640)); } await salta(v, 0);
+    const v2 = v.cloneNode(); v2.muted = true; v2.src = url; const c = cuadros[n >> 1]; return { v, v2, url, archivo: a, dura: v.duration, cuadros, fondo: lienzoDe(c, c.width, c.height, 24), mini: lienzoDe(c, c.width, c.height, 200).toDataURL('image/jpeg', .8) };
   } catch (x) { URL.revokeObjectURL(url); throw x; }
 }
-// Un clip de Buzzy se reconoce por su nombre, también si se guarda y se vuelve a subir. Su sonido lo inventa la IA: no se usa
-const suena = (f) => f.m.v && !f.m.buzzy, conBuzzy = (o) => o.g.esc.some((f) => f.m.buzzy);
-const escenaDe = (m, solo) => ({ m, texto: '', ver: m.v && m.v.videoWidth > m.v.videoHeight ? 'todo' : 'c', ini: 0, dura: m.v ? Math.min(m.dura, solo ? 15 : 5) : 0 });
+const escenaDe = (m, solo) => ({ m, texto: '', ver: m.v && m.v.videoWidth > m.v.videoHeight ? 'todo' : 'c', ini: 0, dura: m.v ? Math.min(m.dura, solo ? 15 : 4) : 0 });
+// Un vídeo largo no se deja en una sola toma: se reparte en varios planos cortos
+const planos = (m, solo) => { if (!m.v || m.dura < 5) return [escenaDe(m, solo)]; const n = lim(Math.round(m.dura / 3), 2, solo ? 6 : 3), d = Math.min(2.4, m.dura / n); return Array.from({ length: n }, (_, i) => ({ ...escenaDe(m), ini: +((m.dura - d) * i / (n - 1)).toFixed(1), dura: d, vel: i % 3 === 1 ? 'rampa' : '' })); };
 const guiones = () => [ed.base, ...ed.ops.filter(fija).map((o) => o.g)];
-
-// ---------- Buzzy: convierte fotos en clips con movimiento. Gasta créditos, así que el coste se ve y se acepta cada vez ----------
-const CRED = 30, MAX_BZ = 4, EFECTO = { auto: 'Que elija la IA', camara: 'Cámara de cine', lado: 'Paseo lateral', luz: 'Luz que se mueve', impacto: 'Impacto' };
-const MOTIVO = { menores: 'Parece que sale un menor, así que no se ha enviado ni ha gastado créditos.', precio: 'Buzzy pedía más créditos de los que aceptaste. No se ha gastado nada.', saldo: 'No te quedan créditos en Buzzy.', buzzy: 'Buzzy no ha querido hacer este clip.', duda: 'Se cortó a medias y puede haber gastado créditos. Míralo en Buzzy antes de repetir.', sin_empezar: 'Claude no llegó a empezarlo. No se ha gastado nada.', descarga: 'El clip está hecho en tu Buzzy, pero no se ha podido traer. Descárgalo allí y súbelo aquí.' };
-let clipsB = [], sitio = {}, relojB = 0, escB = [];
-const clipsDe = () => clipsB.filter((c) => c.cuenta === cta(ed?.cuenta)?.tt), abiertos = () => clipsB.filter((c) => ['pendiente', 'haciendo', 'bajando'].includes(c.estado));
-const avisoBz = () => { const n = clipsDe().filter((c) => abiertos().includes(c)).length; return n ? `Buzzy está animando ${n === 1 ? 'una foto' : `${n} fotos`}. Suele tardar varios minutos. Puedes cerrar la app: el clip se guarda en «Mis clips».` : ''; };
-const pintaBz = () => { const x = $('#bz-aviso'); if (x) x.textContent = avisoBz(); };
-function abreBz() {
-  if (!hayIA()) return altaIA(); escB = act().g.esc.filter((f) => !f.m.buzzy); if (!escB.length) return toast('Todo lo de este vídeo ya está animado.');
-  caja(`<form class="bz-form dentro0"><fieldset><legend>¿Qué animamos?</legend>${escB.map((f, i) => `<label class="pag bz-f"><input type="checkbox" name="f${i}" ${i ? '' : 'checked'}><img src="${f.m.mini}" alt=""><span>${f.m.v ? `Vídeo, desde el segundo ${num(f.ini)}` : 'Foto'}${f.texto.trim() ? `<br><span class="sv">${e(f.texto)}</span>` : ''}</span></label>`).join('')}</fieldset>
-<label>Movimiento<select name="efecto">${Object.entries(EFECTO).map(([k, t]) => `<option value="${k}">${t}</option>`).join('')}</select></label>
-<p class="bz-total" role="status"></p><p class="sv">Cada clip: 5 segundos, vertical, 720p, con el modelo Seedance 2.0 Mini. Son créditos de tu cuenta de Buzzy; no puedo ver cuántos te quedan.</p>
-<label class="pag"><input type="checkbox" name="mio" required><span>Son mías o tengo permiso, no salen menores y acepto enviarlas a Buzzy.</span></label><p class="sv">Es vídeo hecho con IA y puede cambiar algún detalle. Míralo bien antes de publicar: TikTok avisará de que lleva IA.</p><button class="bot p"></button></form>`, 'Animar con Buzzy'); sumaBz();
-}
-const elegidasBz = () => escB.filter((_, i) => $(`.bz-form [name=f${i}]`).checked);
-function sumaBz() { const n = elegidasBz().length, b = $('.bz-form .bot.p'); $('.bz-total').textContent = !n ? 'Elige al menos una.' : n > MAX_BZ ? `Como máximo ${MAX_BZ} cada vez.` : `${n} ${n === 1 ? 'clip' : 'clips'}: ${n * CRED} créditos de Buzzy`; b.disabled = !n || n > MAX_BZ; b.textContent = b.disabled ? 'Animar' : `Gastar ${n * CRED} créditos y animar`; }
-// La foto se envía ya recortada en vertical, tal como se ve en el vídeo, para que la IA no tenga que inventar los bordes
-async function verticalDe(f) {
-  if (f.m.v) await salta(f.m.v, f.ini); const i = f.m.v || f.m.img, w = i.videoWidth || i.width, h = i.videoHeight || i.height, z = Math.max(W / w, H / h), q = f.ver === 'a' ? 0 : f.ver === 'b' ? 1 : .5, c = document.createElement('canvas'); c.width = W; c.height = H;
-  const x = c.getContext('2d'); x.imageSmoothingQuality = 'high'; x.drawImage(i, (W - w * z) * q, (H - h * z) * q, w * z, h * z); return new Promise((r) => c.toBlob(r, 'image/jpeg', .9));
-}
-async function enviaBz(form) {
-  const b = form.querySelector('.bot.p'), l = elegidasBz(), efecto = form.efecto.value, c = cta(ed.cuenta), yo = ed; if (b.disabled) return; b.disabled = true; b.textContent = 'Enviando…'; let mandado = false; para();
-  try {
-    const { fotos } = await pide(c, '', { accion: 'buzzy_subida', cuantos: l.length });
-    for (const [i, x] of fotos.entries()) { const r = await fetch(x.subir, { method: 'PUT', headers: { 'Content-Type': 'image/jpeg' }, body: await verticalDe(l[i]) }); if (!r.ok) throw new Error('subida'); }
-    mandado = true; const r = await pide(c, '', { accion: 'buzzy', confirmo: true, creditos: l.length * CRED, clips: fotos.map((x) => ({ foto: x.foto, efecto })) });
-    r.clips.forEach((id, i) => { sitio[id] = { yo, f: l[i], m: l[i].m }; clipsB.unshift({ id, cuenta: c.tt, estado: 'pendiente', fecha: new Date().toISOString() }); }); $('#alta').close(); if ($('#editor')) repinta(); toast('Enviado. Te aviso cuando esté.'); miraBz(false);
-  } catch (x) { $('#alta').close(); if (mandado && !NOT[x.message]) { miraBz(); return toast('No sé si se ha enviado. Mira en «Mis clips» antes de repetir.'); } malT(x, x.message === 'subida' ? 'No se ha podido enviar la foto. No se ha gastado nada.' : 'No se ha podido enviar. No se ha gastado nada.'); }
-}
-// Pregunta cómo van los clips. El que termina ocupa el sitio de su foto; si la app se cerró, espera en «Mis clips»
-async function miraBz(ya = true) {
-  clearTimeout(relojB); relojB = 0;
-  if (ya) try {
-    const antes = new Set(abiertos().map((c) => c.id)), l = (await pide(centro(), '', { accion: 'buzzy_ver' }, 'tiktok')).clips; clipsB = l;
-    for (const c of l.filter((x) => antes.has(x.id))) { if (c.estado === 'listo') await llegaBz(c); if (c.estado === 'fallo') toast(MOTIVO[c.motivo] || MOTIVO.buzzy); } pintaBz(); if ($('.bz-lista')) listaBz();
-  } catch { /* sin conexión: se vuelve a preguntar */ }
-  if (abiertos().length) relojB = setTimeout(miraBz, abiertos().every((c) => c.lento) ? 60000 : 8000);
-}
-const abreClip = async (c) => { const r = await fetch(c.video); if (!r.ok) throw new Error('clip'); return leeMedio(new File([await r.blob()], `buzzy-${c.id}.mp4`, { type: 'video/mp4' })); };
-async function llegaBz(c) {
-  const s = sitio[c.id]; delete sitio[c.id]; if (!s || s.yo !== ed || haciendo || !guiones().some((g) => g.esc.includes(s.f)) || s.f.m !== s.m) return toast('Tu clip de Buzzy está listo en Crear, en «Mis clips».');
-  try { const m = await abreClip(c); if (s.yo !== ed || haciendo) return toast('Tu clip está en «Mis clips».'); para(); Object.assign(s.f, { m, ini: 0, dura: m.dura, ver: 'c' }); ed.medios.push(m); if (!guiones().some((g) => g.esc.some((f) => f.m === s.m))) { ed.medios = ed.medios.filter((x) => x !== s.m); if (s.m.url) URL.revokeObjectURL(s.m.url); } if (vista === 'crear') repinta(); toast('Clip de Buzzy listo. Míralo bien antes de publicar.'); } catch { toast('El clip está hecho, en «Mis clips».'); }
-}
-function listaBz() {
-  const l = clipsDe(); caja(l.length ? `<div class="bz-lista">${l.map((c) => `<article>${c.video ? `<video class="clip" src="${c.video}#t=0.1" controls muted playsinline preload="metadata"></video>` : ''}<p class="sv">${cuandoBz(c.fecha)}. ${c.estado === 'listo' ? 'Listo.' : c.estado === 'fallo' ? MOTIVO[c.motivo] || MOTIVO.buzzy : c.lento ? 'Tarda más de lo normal.' : 'Buzzy lo está haciendo.'}</p>${c.video ? `<button type="button" class="bot p" data-bz="usa" data-x="${c.id}">Añadir al vídeo</button>` : c.lento ? '<button type="button" class="bot" data-bz="sigue">Volver a mirar, sin gastar</button>' : ''}</article>`).join('')}</div>` : '<p class="vacio">Aún no tienes clips.</p>', 'Mis clips de Buzzy');
-}
-const cuandoBz = (f) => new Intl.DateTimeFormat('es-ES', { timeZone: 'Europe/Madrid', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' }).format(new Date(f));
-document.addEventListener('submit', (ev) => { if (ev.target.classList.contains('bz-form')) { ev.preventDefault(); enviaBz(ev.target); } });
-document.addEventListener('change', (ev) => { if (/^f\d+$/.test(ev.target.name || '') && ev.target.closest('.bz-form')) sumaBz(); });
-document.addEventListener('click', async (ev) => {
-  const b = ev.target.closest?.('[data-bz]'); if (!b || b.disabled) return; b.disabled = true;
-  if (b.dataset.bz === 'sigue') { try { await pide(cta(ed.cuenta), '', { accion: 'buzzy_seguir' }); toast('Mirando otra vez. Tarda un par de minutos.'); miraBz(); } catch (x) { b.disabled = false; malT(x, 'No se ha podido. Prueba otra vez.'); } return; }
-  if (ed.medios.length >= MAX_F) { b.disabled = false; return toast(`Como máximo ${MAX_F}. Quita alguna foto antes.`); } const yo = ed, o = act();
-  try { const m = await abreClip(clipsB.find((c) => c.id === b.dataset.x)); if (yo !== ed) return; ed.medios.push(m); const f = { ...escenaDe(m, true), dura: m.dura }; for (const g of new Set([ed.base, ...(o && fija(o) ? [o.g] : [])])) g.esc.push({ ...f }); propon(); $('#alta').close(); repinta(); toast('Clip añadido al final.'); } catch { b.disabled = false; toast('No se ha podido abrir. Prueba otra vez.'); }
-});
 
 // ---------- hacer el MP4 ----------
 const carga1 = (src) => new Promise((ok, mal) => { const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = () => mal(new Error('mp4')); document.head.append(s); });
 // El sonido de los vídeos elegidos, en su sitio. Si alguno no se puede leer, ese trozo va en silencio
 async function sonidoDe(o) {
-  const T = tiempos(o), s = T.reduce((a, b) => a + b, 0), l = o.g.esc.map((f, i) => ({ f, t: T.slice(0, i).reduce((a, b) => a + b, 0), d: T[i] })).filter((y) => suena(y.f)); if (!ed.sonido || !l.length || !window.AudioEncoder) return null;
+  const T = tiempos(o), s = T.reduce((a, b) => a + b, 0), l = o.g.esc.map((f, i) => ({ f, t: T.slice(0, i).reduce((a, b) => a + b, 0), d: T[i] })).filter((y) => y.f.m.v); if (!ed.sonido || !l.length || !window.AudioEncoder) return null;
   const cfg = { codec: 'mp4a.40.2', sampleRate: 48000, numberOfChannels: 2, bitrate: 128000 }; if (!(await AudioEncoder.isConfigSupported(cfg).catch(() => ({}))).supported) return null;
   const mesa = new OfflineAudioContext(2, Math.ceil(s * 48000), 48000); let hay = false;
-  for (const { f, t, d } of l) try { const b = await mesa.decodeAudioData(await f.m.archivo.arrayBuffer()), n = mesa.createBufferSource(), g = mesa.createGain(); n.buffer = b; g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(1, t + .04); g.gain.setValueAtTime(1, Math.max(t + .04, t + d - .08)); g.gain.linearRampToValueAtTime(0, t + d); n.connect(g).connect(mesa.destination); n.start(t, f.ini, d); hay = true; } catch { /* vídeo sin sonido o en un formato que el navegador no lee */ }
+  // un solo vídeo cortado: su sonido sigue de corrido por debajo de los cortes
+  const uno = new Set(l.map((y) => y.f.m)).size === 1 && l.length > 1 && l[0].f.m.dura >= s - .1 ? [{ f: { m: l[0].f.m, ini: 0 }, t: 0, d: s }] : l;
+  for (const { f, t, d } of uno) try { const b = await mesa.decodeAudioData(await f.m.archivo.arrayBuffer()), n = mesa.createBufferSource(), g = mesa.createGain(); n.buffer = b; g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(1, t + .04); g.gain.setValueAtTime(1, Math.max(t + .04, t + d - .08)); g.gain.linearRampToValueAtTime(0, t + d); n.connect(g).connect(mesa.destination); n.start(t, f.ini, d); hay = true; } catch { /* vídeo sin sonido o en un formato que el navegador no lee */ }
   return hay ? { cfg, pcm: await mesa.startRendering() } : null;
 }
+// Los vídeos de móvil van en rango de color limitado. El navegador los haría en rango completo, y en algunos teléfonos cambia el contraste
+// La conversión la hace la tarjeta gráfica, siempre en la misma memoria. Si no puede, se usa la del navegador
+const COLOR = { primaries: 'bt709', transfer: 'bt709', matrix: 'bt709', fullRange: false };
+const SOMBRA = `#version 300 es
+precision highp float; uniform highp sampler2D t; out vec4 s;
+const vec3 A = vec3(.18259, .61423, .06201), B = vec3(-.10064, -.33857, .43922), C = vec3(.43922, -.39894, -.04027);
+void main() {
+  int c = int(gl_FragCoord.x), f = int(gl_FragCoord.y); vec4 z;
+  for (int k = 0; k < 4; k++) {
+    if (f < 1920) z[k] = dot(texelFetch(t, ivec2(c * 4 + k, f), 0).rgb, A) + .06275;
+    else { int r = f - 1920; bool v = r >= 480; if (v) r -= 480; vec2 p = vec2(float((c % 135 * 4 + k) * 2 + 1) / 1080., float((r * 2 + (c >= 135 ? 1 : 0)) * 2 + 1) / 1920.); z[k] = dot(texture(t, p).rgb, v ? C : B) + .50196; }
+  }
+  s = z;
+}`;
+function conversor() {
+  const c = document.createElement('canvas'); c.width = W / 4; c.height = H * 1.5; const g = c.getContext('webgl2', { antialias: false, depth: false, premultipliedAlpha: false }); if (!g) return null;
+  const p = g.createProgram(); for (const [k, s] of [[g.VERTEX_SHADER, '#version 300 es\nvoid main() { gl_Position = vec4(gl_VertexID == 1 ? 3. : -1., gl_VertexID == 2 ? 3. : -1., 0., 1.); }'], [g.FRAGMENT_SHADER, SOMBRA]]) { const x = g.createShader(k); g.shaderSource(x, s); g.compileShader(x); g.attachShader(p, x); }
+  g.linkProgram(p); if (!g.getProgramParameter(p, g.LINK_STATUS)) return null; g.useProgram(p); g.bindTexture(g.TEXTURE_2D, g.createTexture()); for (const k of [g.TEXTURE_MIN_FILTER, g.TEXTURE_MAG_FILTER]) g.texParameteri(g.TEXTURE_2D, k, g.LINEAR); for (const k of [g.TEXTURE_WRAP_S, g.TEXTURE_WRAP_T]) g.texParameteri(g.TEXTURE_2D, k, g.CLAMP_TO_EDGE); g.viewport(0, 0, c.width, c.height);
+  const d = new Uint8Array(W * H * 1.5); return { lee(l) { g.texImage2D(g.TEXTURE_2D, 0, g.RGBA, g.RGBA, g.UNSIGNED_BYTE, l); g.drawArrays(g.TRIANGLES, 0, 3); g.readPixels(0, 0, c.width, c.height, g.RGBA, g.UNSIGNED_BYTE, d); return g.isContextLost() || g.getError() ? null : d; }, fin() { g.getExtension('WEBGL_lose_context')?.loseContext(); } };
+}
+function fotograma(cv, lienzo, timestamp, duration) { const d = cv?.lee(lienzo); return d ? new VideoFrame(d, { format: 'I420', codedWidth: W, codedHeight: H, timestamp, duration, colorSpace: COLOR }) : new VideoFrame(lienzo, { timestamp, duration }); }
 async function haceVideo(o, aviso) {
   if (!window.VideoEncoder) throw new Error('navegador'); if (!window.Mp4Muxer) await carga1('mp4.js');
-  const s = total(o), n = Math.round(s * FPS), bitrate = Math.min(6e6, Math.floor(44 * MB * 8 / s)); let config = null, mal = null;
+  const s = total(o), n = Math.round(s * FPS), bitrate = Math.min(16e6, Math.floor(46 * MB * 8 / s) - 128e3); let config = null, mal = null;
   for (const codec of ['avc1.640028', 'avc1.4d0028', 'avc1.42e028']) { const c = { codec, width: W, height: H, framerate: FPS, bitrate }; if ((await VideoEncoder.isConfigSupported(c).catch(() => ({}))).supported) { config = c; break; } }
   if (!config) throw new Error('navegador');
   const son = await sonidoDe(o).catch(() => null), destino = new Mp4Muxer.ArrayBufferTarget(), mux = new Mp4Muxer.Muxer({ target: destino, video: { codec: 'avc', width: W, height: H, frameRate: FPS }, audio: { codec: 'aac', sampleRate: 48000, numberOfChannels: 2 }, fastStart: 'in-memory' });
   const enc = new VideoEncoder({ output: (c, m) => mux.addVideoChunk(c, m), error: (x) => { mal = x; } }); enc.configure(config);
-  const lienzo = document.createElement('canvas'); lienzo.width = W; lienzo.height = H; const x = lienzo.getContext('2d', { alpha: false }), pon = async (t) => { const d = donde(o, t), f = o.g.esc[d.i]; if (f?.m.v) await salta(f.m.v, Math.min(f.m.dura - .03, f.ini + d.u)); dibuja(x, t, o); };
-  for (let i = 0; i < n; i++) {
-    if (mal) throw mal; await pon(i / FPS); const f = new VideoFrame(lienzo, { timestamp: Math.round(i * 1e6 / FPS), duration: Math.round(1e6 / FPS) }); enc.encode(f, { keyFrame: i % 60 === 0 }); f.close();
+  const lienzo = document.createElement('canvas'); lienzo.width = W; lienzo.height = H; const x = lienzo.getContext('2d', { alpha: false }), pon = async (t) => { const d = donde(o, t), f = o.g.esc[d.i]; if (f?.m.v) await coloca(f, d.i, d.u); dibuja(x, t, o); }; await fines(o);
+  const cv = conversor(); try { for (let i = 0; i < n; i++) {
+    if (mal) throw mal; await pon(i / FPS); const f = fotograma(cv, lienzo, Math.round(i * 1e6 / FPS), Math.round(1e6 / FPS)); enc.encode(f, { keyFrame: i % 60 === 0 }); f.close();
     while (enc.encodeQueueSize > 6) await new Promise((r) => setTimeout(r, 4)); if (i % 10 === 0) { aviso(i / n); await new Promise((r) => setTimeout(r)); }
-  }
+  } } finally { cv?.fin(); }
   await enc.flush(); enc.close(); if (mal) throw mal;
   if (son) {
     const a = new AudioEncoder({ output: (c, m) => mux.addAudioChunk(c, m), error: (y) => { mal = y; } }), [iz, de] = [son.pcm.getChannelData(0), son.pcm.getChannelData(1)]; a.configure(son.cfg);
@@ -204,8 +214,8 @@ async function haceVideo(o, aviso) {
     const mudo = new Uint8Array([0x21, 0x00, 0x49, 0x90, 0x02, 0x19, 0x00, 0x23, 0x80]), meta = { decoderConfig: { codec: 'mp4a.40.2', sampleRate: 48000, numberOfChannels: 2, description: new Uint8Array([0x11, 0x90]) } };
     for (let i = 0, d = 1024 / 48000 * 1e6; i * d < s * 1e6; i++) mux.addAudioChunkRaw(mudo, 'key', Math.round(i * d), Math.round(d), i ? undefined : meta);
   }
-  mux.finalize(); await pon(Math.min(1, s / 2));
-  return { video: new Blob([destino.buffer], { type: 'video/mp4' }), portada: await new Promise((r) => lienzo.toBlob(r, 'image/jpeg', .86)), mudo: !son && ed.sonido && o.g.esc.some(suena) };
+  mux.finalize(); await pon(Math.min(.9, s / 2));
+  return { video: new Blob([destino.buffer], { type: 'video/mp4' }), portada: await new Promise((r) => lienzo.toBlob(r, 'image/jpeg', .86)), mudo: !son && ed.sonido && o.g.esc.some((f) => f.m.v) };
 }
 async function talCual() { const m = ed.medios[0]; await salta(m.v, Math.min(1, m.dura / 2)); return { video: m.archivo, portada: await new Promise((r) => lienzoDe(m.v, m.v.videoWidth, m.v.videoHeight, 1920).toBlob(r, 'image/jpeg', .86)) }; }
 
@@ -214,31 +224,35 @@ const caja0 = (modo, f) => new Promise((ok, mal) => { const a = indexedDB.open('
 const borraEd = () => caja0('readwrite', (s) => s.delete(1)).catch(() => {});
 async function guardaEd() {
   const g = act().g;
-  try { await caja0('readwrite', (s) => s.put({ cuando: Date.now(), cuenta: ed.cuenta, idea: ed.idea, archivos: ed.medios.map((m) => m.archivo), textos: ed.medios.map((m) => ed.base.esc.find((f) => f.m === m)?.texto || ''), cierre: g.cierre, texto: g.texto }, 1)); } catch { /* sin sitio: si se cierra la app, se vuelven a elegir */ }
+  try { await caja0('readwrite', (s) => s.put({ cuando: Date.now(), cuenta: ed.cuenta, idea: ed.idea, archivos: ed.medios.map((m) => m.archivo), escenas: ed.base.esc.map(({ m, texto, ver, ini, dura, vel }) => ({ i: ed.medios.indexOf(m), texto, ver, ini, dura, vel })), cierre: g.cierre, texto: g.texto }, 1)); } catch { /* sin sitio: si se cierra la app, se vuelven a elegir */ }
 }
 // Devuelve las fotos en su orden; null en las que ya no se pueden abrir
 async function traeEd() {
   let d; try { d = await caja0('readonly', (s) => s.get(1)); } catch { return []; } if (!d || Date.now() - d.cuando > 36e5) return []; const l = [];
   for (const a of d.archivos) l.push(await leeMedio(a).catch(() => null)); if (ed) return []; // mientras se abrían, ha empezado otro
   ed = Object.assign(nuevoEd(), { cuenta: d.cuenta, idea: d.idea }); ed.base.cierre = d.cierre; ed.base.texto = d.texto; ed.medios = l.filter(Boolean);
-  ed.base.esc = l.flatMap((m, i) => (m ? [{ ...escenaDe(m, l.length === 1), texto: d.textos[i] || '' }] : [])); propon(); return l;
+  ed.base.esc = (d.escenas || []).flatMap(({ i, ...f }) => (l[i] ? [{ m: l[i], ...f }] : [])); propon(); return l;
 }
 
 // ---------- la IA ----------
 const KP = 'mis-redes-pedido', diIA = (t) => { const x = $('#ia-aviso'); if (x) x.textContent = t; }, b64de = (k) => lienzoDe(k, k.width, k.height, 640).toDataURL('image/jpeg', .75).split(',')[1];
 let espera = null, enviados = [];
+// Fotogramas repartidos por todo el vídeo, con su segundo. Entre todos, 24 imágenes como mucho
+const repartidos = (m, n) => { const q = m.cuadros.length, k = Math.min(n, q); return Array.from({ length: k }, (_, i) => Math.round(i * (q - 1) / Math.max(1, k - 1))); }, porVideo = (l) => { const v = l.filter((m) => m.v).length; return Math.max(2, Math.floor((24 - (l.length - v)) / Math.max(1, v))); };
+const segundo = (m, i) => +(m.dura * i / (m.cuadros.length - 1)).toFixed(1), vistazo = (m, l) => { const k = repartidos(m, porVideo(l)); return { img: k.map((i) => b64de(m.cuadros[i])), t: k.map((i) => segundo(m, i)) }; };
+const escenaIA = (m, x) => { const f = { ...escenaDe(m), texto: x.texto, marca: x.destaca, sitio: x.sitio, cam: x.camara, entra: x.entrada, vel: x.velocidad, fx: x.foco?.[0], fy: x.foco?.[1] }, d = lim(x.hasta - x.desde, .6, 15); return m.v ? Object.assign(f, { ini: lim(x.desde, 0, Math.max(0, m.dura - .6)), dura: d }) : Object.assign(f, { seg: lim(d, .8, 6) }); };
 // Añade las propuestas de la IA. l = las fotos y vídeos que se enviaron, en su orden
 function ponIA(props, l) {
-  if (!ed) return; const nuevas = props.map((p) => ({ ia: true, nombre: p.nombre, estilo: p.estilo, mover: p.mover, paso: p.paso, ritmo: RIA[p.ritmo], color: p.color, g: { esc: p.escenas.filter((x) => ed.medios.includes(l[x.medio])).map((x) => ({ ...escenaDe(l[x.medio], ed.medios.length === 1), texto: x.texto })), cierre: p.cierre, texto: p.publicacion } })).filter((o) => o.g.esc.length);
+  if (!ed) return; const nuevas = props.map((p) => ({ ia: true, nombre: p.nombre, estilo: p.estilo, mover: 'auto', paso: 'auto', tono: p.tono, ritmo: 2, color: p.color, g: { esc: p.escenas.filter((x) => ed.medios.includes(l[x.medio])).map((x) => escenaIA(l[x.medio], x)), cierre: p.cierre, texto: p.publicacion } })).filter((o) => o.g.esc.length);
   if (!nuevas.length) return toast('Las propuestas eran para fotos que ya has quitado.'); ed.ops = [...nuevas, ...ed.ops.filter((o) => !o.ia || o.marca)]; ed.sel = 0; tVista = 0;
   if (vista === 'crear') { repinta(); $('#paso3')?.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion:reduce)').matches ? 'auto' : 'smooth' }); } toast(`Listo: ${nuevas.length} vídeos para elegir${vista === 'crear' ? '' : ' en Crear'}. Revisa los datos antes de publicar.`);
 }
 const faltaIA = () => { const c = cta(ed.cuenta); if (!ed.medios.length) return !toast('Primero añade fotos o vídeos.'); if (!c.datos && !ed.idea.trim()) { altaDatos(c); toast(NOT.sin_datos); return true; } return false; };
 async function pideIA() {
   if (haciendo) return; if (espera) return toast('Claude ya está preparando tus vídeos.'); if (!hayIA()) return altaIA(); if (faltaIA()) return;
-  const c = cta(ed.cuenta), l = ed.medios.slice(0, MAX_F); espera = { l }; diIA('Enviando tus fotos a Claude…');
+  const c = cta(ed.cuenta), l = [...ed.medios]; espera = { l }; diIA('Enviando tus fotos a Claude…');
   try {
-    const r = await pide(c, '', { accion: 'ia', idea: ed.idea.trim(), medios: l.map((m) => (m.v ? { tipo: 'video', dura: m.dura, img: [m.cuadros[0], m.cuadros[m.cuadros.length >> 1]].map(b64de) } : { tipo: 'foto', img: [b64de(m.img)] })) });
+    const r = await pide(c, '', { accion: 'ia', idea: ed.idea.trim(), medios: l.map((m) => (m.v ? { tipo: 'video', dura: m.dura, ...vistazo(m, l) } : { tipo: 'foto', img: [b64de(m.img)] })) });
     if (!r.pedido) { espera = null; diIA(''); return ponIA(r.propuestas, l); }
     localStorage.setItem(KP, JSON.stringify({ id: r.pedido, cuenta: c.id, t: Date.now() })); if (ed) await guardaEd(); mira(r.pedido, c.id, Date.now(), l);
   } catch (x) { espera = null; diIA(''); if (['ia_falta', 'ia_clave'].includes(x.message)) { datos[centro().id].ia = null; altaIA(); } malT(x, 'No se ha podido usar Claude. Prueba otra vez.'); }
@@ -254,20 +268,19 @@ async function mira(id, cuenta, t, l) {
 }
 // Al abrir la app otra vez, recupera lo que Claude estaba haciendo
 async function sigueIA() {
-  if (centro() && !relojB && cuentasT().length) miraBz().then(() => { if (vista === 'crear' && !ed?.medios.length) pinta(); });
   let p; try { p = JSON.parse(localStorage.getItem(KP)); } catch { /* nada pendiente */ } if (!p || espera || ed) return; if (Date.now() - p.t > 36e5 || !cta(p.cuenta)) { localStorage.removeItem(KP); return borraEd(); }
   espera = { l: [], t: p.t }; const l = await traeEd(); if (!l.some(Boolean)) { espera = null; localStorage.removeItem(KP); return borraEd(); } if (vista === 'crear') repinta(); mira(p.id, p.cuenta, p.t, l);
 }
 // ChatGPT o Gemini: no dejan conectarse, así que se copia y se pega. Todas las fotos van en una sola imagen, numeradas
 function hoja() {
-  const lm = ed.medios.slice(0, MAX_F), n = lm.length, col = n < 3 ? n : n < 5 ? 2 : 3, w = 480, h = 640, c = document.createElement('canvas'); c.width = col * w; c.height = Math.ceil(n / col) * h; const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height);
-  lm.forEach((m, i) => { const k = m.v ? m.cuadros[m.cuadros.length >> 1] : m.img, a = (i % col) * w, b = Math.floor(i / col) * h, z = Math.min((w - 12) / k.width, (h - 12) / k.height); x.drawImage(k, a + (w - k.width * z) / 2, b + (h - k.height * z) / 2, k.width * z, k.height * z); x.fillStyle = '#14181b'; x.fillRect(a + 6, b + 6, m.v ? 250 : 90, 84); x.fillStyle = '#fff'; x.font = '700 56px sans-serif'; x.textBaseline = 'middle'; x.fillText(m.v ? `${i} vídeo` : String(i), a + 26, b + 50); }); return c;
+  const v = ed.medios.filter((m) => m.v).length, k0 = Math.max(2, Math.min(8, Math.floor((20 - ed.medios.length + v) / Math.max(1, v)))), l = ed.medios.flatMap((m, i) => (m.v ? repartidos(m, k0).map((j) => [m.cuadros[j], `${i} · ${num(segundo(m, j))} s`]) : [[m.img, String(i)]])), n = l.length, col = n < 3 ? n : n < 5 ? 2 : n < 10 ? 3 : 4, w = 480, h = 640, c = document.createElement('canvas'); c.width = col * w; c.height = Math.ceil(n / col) * h; const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height);
+  l.forEach(([k, t], i) => { const a = (i % col) * w, b = Math.floor(i / col) * h, z = Math.min((w - 12) / k.width, (h - 12) / k.height); x.drawImage(k, a + (w - k.width * z) / 2, b + (h - k.height * z) / 2, k.width * z, k.height * z); x.font = '700 48px sans-serif'; x.textBaseline = 'middle'; x.fillStyle = '#14181b'; x.fillRect(a + 6, b + 6, x.measureText(t).width + 40, 76); x.fillStyle = '#fff'; x.fillText(t, a + 26, b + 46); }); return c;
 }
 let partes = null;
 async function otraIA(k) {
   if (haciendo || faltaIA()) return; const [n, web] = WEBS[k]; caja('<p class="sv" role="status">Preparando…</p>', `Con ${n}`);
   try {
-    const c = hoja(); enviados = ed.medios.slice(0, MAX_F); const [{ texto }, jpg, png] = await Promise.all([pide(cta(ed.cuenta), '', { accion: 'ia_texto', idea: ed.idea.trim() }), new Promise((r) => c.toBlob(r, 'image/jpeg', .85)), new Promise((r) => c.toBlob(r, 'image/png'))]);
+    const c = hoja(); enviados = [...ed.medios]; const [{ texto }, jpg, png] = await Promise.all([pide(cta(ed.cuenta), '', { accion: 'ia_texto', idea: ed.idea.trim(), medios: ed.medios.map((m) => (m.v ? { tipo: 'video', dura: m.dura } : { tipo: 'foto' })) }), new Promise((r) => c.toBlob(r, 'image/jpeg', .85)), new Promise((r) => c.toBlob(r, 'image/png'))]);
     partes = { texto, png, jpg: new File([jpg], 'mis-fotos.jpg', { type: 'image/jpeg' }) }; const comparte = matchMedia('(pointer:coarse)').matches && navigator.canShare?.({ files: [partes.jpg] });
     caja(`<p>Usa el ${n} que ya tienes, sin pagar nada aparte. ${n} no deja conectarse a otras apps, así que se copia y se pega.</p><ol class="pasos">
 <li>Copia las instrucciones y pégalas en ${n}.<br><button type="button" class="bot p" data-a="ia-parte" data-x="texto">Copiar instrucciones</button></li>
@@ -287,7 +300,8 @@ async function parteIA(b) {
 
 // ---------- pantalla ----------
 const chips = (k, o, v) => `<div class="filtro chips" role="group">${Object.entries(o).map(([x, t]) => `<button type="button" data-e="${k}" data-x="${x}" aria-pressed="${String(v) === x}">${t}</button>`).join('')}</div>`;
-const tira = () => act().g.esc.map((f, i, l) => { const q = f.m.v ? 'vídeo' : 'foto'; return `<li class="ef"><img src="${f.m.mini}" alt=""><div><label><span class="sv">Texto sobre ${f.m.v ? 'el vídeo' : 'la foto'} ${i + 1} (opcional)</span><textarea rows="2" maxlength="90" data-t1="${i}">${e(f.texto)}</textarea></label>${f.m.v ? `<div class="dos2"><label><span class="sv">Empieza en (s)</span><input type="number" min="0" max="${Math.floor(f.m.dura)}" step="0.5" value="${f.ini}" data-ini="${i}"></label><label><span class="sv">Dura (s)</span><input type="number" min="1" max="60" step="0.5" value="${+trozo(f).toFixed(1)}" data-dura="${i}"></label></div>` : ''}<label><span class="sv">Parte que se ve</span><select data-ver="${i}">${Object.entries(VER).map(([k, t]) => `<option value="${k}" ${f.ver === k ? 'selected' : ''}>${t}</option>`).join('')}</select></label><div class="acc fila-f"><button type="button" class="bot" data-e="sube" data-x="${i}" ${i ? '' : 'disabled'} aria-label="Poner antes ${q} ${i + 1}">↑</button><button type="button" class="bot" data-e="baja" data-x="${i}" ${i < l.length - 1 ? '' : 'disabled'} aria-label="Poner después ${q} ${i + 1}">↓</button></div></div></li>`; }).join('');
+const miniDe = (f) => { if (!f.m.v) return f.m.mini; const c = cuadro(f.m, f.ini + largo(f) / 2); return c.mini ||= lienzoDe(c, c.width, c.height, 200).toDataURL('image/jpeg', .8); };
+const tira = () => act().g.esc.map((f, i, l) => { const q = f.m.v ? 'vídeo' : 'foto'; return `<li class="ef"><img src="${miniDe(f)}" alt=""><div><label><span class="sv">Texto sobre ${f.m.v ? 'el vídeo' : 'la foto'} ${i + 1} (opcional)</span><textarea rows="2" maxlength="90" data-t1="${i}">${e(f.texto)}</textarea></label>${f.m.v ? `<div class="dos2"><label><span class="sv">Empieza en (s)</span><input type="number" min="0" max="${Math.floor(f.m.dura)}" step="0.1" value="${f.ini}" data-ini="${i}"></label><label><span class="sv">Dura (s)</span><input type="number" min="0.5" max="60" step="0.1" value="${+largo(f).toFixed(1)}" data-dura="${i}"></label></div>` : ''}<label><span class="sv">Parte que se ve</span><select data-ver="${i}">${Object.entries(VER).map(([k, t]) => `<option value="${k}" ${f.ver === k ? 'selected' : ''}>${t}</option>`).join('')}</select></label><div class="acc fila-f"><button type="button" class="bot" data-e="sube" data-x="${i}" ${i ? '' : 'disabled'} aria-label="Poner antes ${q} ${i + 1}">↑</button><button type="button" class="bot" data-e="baja" data-x="${i}" ${i < l.length - 1 ? '' : 'disabled'} aria-label="Poner después ${q} ${i + 1}">↓</button>${l.length > 1 ? `<button type="button" class="bot" data-e="corta" data-x="${i}" aria-label="Quitar ${q} ${i + 1} de este vídeo">Quitar</button>` : ''}</div></div></li>`; }).join('');
 const repe = () => (act()?.estilo && usados(ed.cuenta)[0] === act().estilo ? 'El último vídeo de esta cuenta ya usa este estilo. Elige otro para no repetir.' : '');
 const horasEd = (h) => Array.from({ length: 24 }, (_, i) => `<option value="${i}" ${i === h ? 'selected' : ''}>${String(i).padStart(2, '0')}:00</option>`).join('');
 const botonEd = () => { const n = marcadas().length; return n > 1 ? (ed.cuando === 'borrador' ? `Guardar ${n} borradores` : `Programar ${n} vídeos`) : BOTON[ed.cuando]; };
@@ -300,15 +314,15 @@ function vistaCrear() {
   return cab('Crear vídeo', '') + `<form id="editor">
 <section><h2>1. Sube tus fotos o vídeos</h2>${l.length > 1 ? `<label>¿Para qué TikTok?<select data-k="cuenta">${l.map((q) => `<option value="${q.id}" ${q.id === ed.cuenta ? 'selected' : ''}>${e(q.corto)} (@${e(q.usuario)})</option>`).join('')}</select></label>` : `<p class="sv">Para ${e(c.corto)}, @${e(c.usuario)}</p>`}
 <div class="mds">${ed.medios.map((m, i) => `<figure><img src="${m.mini}" alt="${m.v ? 'Vídeo' : 'Foto'} ${i + 1}">${m.v ? `<span class="sello">${Math.round(m.dura)} s</span>` : ''}<button type="button" data-e="fuera" data-x="${i}" aria-label="Quitar ${m.v ? 'vídeo' : 'foto'} ${i + 1}">×</button></figure>`).join('')}<label class="bot ${n ? '' : 'p '}subir">${n ? 'Añadir más' : 'Elegir fotos o vídeos'}<input type="file" accept="image/*,video/*" multiple data-sube="medios"></label></div>
-<p class="sv" id="lee-aviso" role="status">Hasta ${MAX_F}, mezclados como quieras. Solo tuyos o con permiso, sin caras de menores.</p>${!n && clipsDe().some((x) => x.video) ? '<button type="button" class="bot" data-e="clips">Usar un clip de Buzzy</button>' : ''}</section>
-${n ? `<section class="ia-caja"><h2>2. ¿Quién escribe los textos?</h2><label>¿Qué quieres contar? (opcional)<textarea data-k="idea" rows="2" maxlength="600" placeholder="Por ejemplo: que hacemos cumpleaños con torneo">${e(ed.idea)}</textarea></label><div class="acc"><button type="button" class="bot p" data-e="ia">Que lo haga Claude</button><button type="button" class="bot" data-a="ia-otra" data-x="chatgpt">Con ChatGPT</button><button type="button" class="bot" data-a="ia-otra" data-x="gemini">Con Gemini</button><button type="button" class="bot" data-a="datos-ia" data-c="${ed.cuenta}">Datos de mi negocio</button></div><p class="sv" id="ia-aviso" role="status">${espera?.t ? avisoIA() : 'Usan los planes que ya pagas. Preparan tres vídeos con sus textos. Si prefieres escribirlos tú, sigue abajo.'}</p></section>
+<p class="sv" id="lee-aviso" role="status">Hasta ${MAX_F}, mezclados como quieras. Solo tuyos o con permiso, sin caras de menores.</p></section>
+${n ? `<section class="ia-caja"><h2>2. Que la IA monte el vídeo</h2><label>¿Qué quieres contar? (opcional)<textarea data-k="idea" rows="2" maxlength="600" placeholder="Por ejemplo: que hacemos cumpleaños con torneo">${e(ed.idea)}</textarea></label><div class="acc"><button type="button" class="bot p" data-e="ia">Que lo haga Claude</button><button type="button" class="bot" data-a="ia-otra" data-x="chatgpt">Con ChatGPT</button><button type="button" class="bot" data-a="ia-otra" data-x="gemini">Con Gemini</button><button type="button" class="bot" data-a="datos-ia" data-c="${ed.cuenta}">Datos de mi negocio</button></div><p class="sv" id="ia-aviso" role="status">${espera?.t ? avisoIA() : 'Mira tu vídeo entero y prepara tres montajes: elige los mejores momentos, los corta y pone los textos. Usa el plan que ya pagas.'}</p></section>
 <section id="paso3"><h2>3. Elige uno o varios vídeos</h2><p class="sv">Toca uno para verlo y retocarlo. Marca varios con «Elegir» para programarlos de una vez.</p><div class="ops" role="group" aria-label="Propuestas">${ed.ops.map((q, i) => `<div class="opc"><button type="button" class="op" data-e="elige" data-x="${i}" aria-pressed="${i === ed.sel}">${q.tal ? `<img src="${ed.medios[0].mini}" alt="">` : `<canvas width="216" height="384" data-mini="${i}"></canvas>`}<b>${q.ia ? '<span class="sello bien">IA</span> ' : ''}${e(nombreOp(q))}</b><span class="sv">${detalle(q)}</span></button><button type="button" class="bot marca" data-e="marca" data-x="${i}" aria-pressed="${!!q.marca}" aria-label="Elegir ${e(nombreOp(q))}">${q.marca ? '✓ Elegido' : 'Elegir'}</button></div>`).join('')}</div><button type="button" class="bot" data-e="otras">Dame otras opciones</button></section>
 <section><h2>4. Retoca y publica</h2><div class="ed-final"><div class="ed-vista">${o.tal ? `<video class="clip" src="${ed.medios[0].url}" controls playsinline></video>` : `<canvas id="lienzo" width="${W}" height="${H}" role="img" aria-label="Vista previa del vídeo"></canvas><div class="acc fila-f"><button type="button" class="bot" data-e="tocar">Ver vídeo</button><input type="range" id="ed-t" min="0" max="1000" value="0" aria-label="Momento del vídeo"></div><p class="sv" id="ed-dura"></p>`}</div>
-<div class="ed-datos"><p class="nota repe" style="margin:0" ${repe() ? '' : 'hidden'}>${repe()}</p>${o.tal ? '' : `<div class="bz"><h3>Anima tus fotos con Buzzy</h3><p class="sv">Las convierte en vídeo con movimiento de cine. Gasta créditos de tu Buzzy: verás cuántos antes de aceptar.</p><div class="acc"><button type="button" class="bot p" data-e="buzzy">Animar con Buzzy</button>${clipsDe().length ? '<button type="button" class="bot" data-e="clips">Mis clips</button>' : ''}</div><p class="sv" id="bz-aviso" role="status">${avisoBz()}</p></div><fieldset><legend>Textos y orden</legend><ol class="efs">${tira()}</ol></fieldset>
-<label>Frase final (opcional)<input data-k="cierre" maxlength="90" value="${e(g.cierre)}" placeholder="Por ejemplo: Escríbenos y te contamos"></label>${g.esc.some(suena) ? `<label class="pag"><input type="checkbox" data-k="sonido" ${ed.sonido ? 'checked' : ''}><span>Dejar el sonido de los vídeos<br><span class="sv">La música también tiene que ser tuya. Aquí se ve sin sonido; en el resultado sí se oye.</span></span></label>` : ''}
-<details class="ajustes"><summary>Cambiar estilo, color y movimiento</summary><fieldset><legend>Estilo</legend>${chips('estilo', ESTILOS, o.estilo)}</fieldset><fieldset><legend>Movimiento de las fotos</legend>${chips('mover', MOVER, o.mover)}</fieldset><fieldset><legend>Cambio entre escenas</legend>${chips('paso', PASOS, o.paso)}</fieldset><fieldset><legend>Ritmo</legend>${chips('ritmo', RITMO, o.ritmo)}</fieldset><label>Color<input type="color" data-k="color" value="${o.color}"></label></details>`}
+<div class="ed-datos"><p class="nota repe" style="margin:0" ${repe() ? '' : 'hidden'}>${repe()}</p>${o.tal ? '' : `<fieldset><legend>Textos y orden</legend><ol class="efs">${tira()}</ol></fieldset>
+<label>Frase final (opcional)<input data-k="cierre" maxlength="90" value="${e(g.cierre)}" placeholder="Por ejemplo: Escríbenos y te contamos"></label>${g.esc.some((f) => f.m.v) ? `<label class="pag"><input type="checkbox" data-k="sonido" ${ed.sonido ? 'checked' : ''}><span>Dejar el sonido de los vídeos<br><span class="sv">La música también tiene que ser tuya. Aquí se ve sin sonido; en el resultado sí se oye.</span></span></label>` : ''}
+<details class="ajustes"><summary>Cambiar estilo, color y movimiento</summary><fieldset><legend>Estilo</legend>${chips('estilo', ESTILOS, o.estilo)}</fieldset><fieldset><legend>Movimiento de cámara</legend>${chips('mover', MOVER, o.mover)}</fieldset><fieldset><legend>Cambio entre escenas</legend>${chips('paso', PASOS, o.paso)}</fieldset><fieldset><legend>Colores de la imagen</legend>${chips('tono', TONO, o.tono)}</fieldset>${g.esc.some((f) => !f.m.v) ? `<fieldset><legend>Ritmo de las fotos</legend>${chips('ritmo', RITMO, o.ritmo)}</fieldset>` : ''}<label>Color<input type="color" data-k="color" value="${o.color}"></label></details>`}
 <label>Texto de la publicación<textarea data-k="texto" rows="6" maxlength="2200" placeholder="Lo que se lee debajo del vídeo, con sus hashtags">${e(g.texto)}</textarea></label>${o.ia ? '<p class="sv">Lo ha escrito la IA. Comprueba precios, horarios y contacto antes de publicar.</p>' : ''}
-<label class="pag"><input type="checkbox" data-k="ia" ${conBuzzy(o) ? 'checked disabled' : ed.ia ? 'checked' : ''}><span>Lleva imágenes hechas con IA<br><span class="sv">${conBuzzy(o) ? 'Lleva clips de Buzzy, así que TikTok lo indicará siempre.' : 'Solo si las propias fotos o vídeos están creados con IA. TikTok lo indicará.'}</span></span></label>
+<label class="pag"><input type="checkbox" data-k="ia" ${ed.ia ? 'checked' : ''}><span>Lleva imágenes hechas con IA<br><span class="sv">Solo si las propias fotos o vídeos están creados con IA. TikTok lo indicará.</span></span></label>
 ${cuandoHtml()}
 <button class="bot p" id="ed-ya">${botonEd()}</button><p class="sv" id="ed-aviso" role="status"></p></div></div></section>` : ''}</form>`;
 }
@@ -322,13 +336,18 @@ function anima() {
 }
 async function muestra() {
   const c = $('#lienzo'); if (!c) { if ($('[data-mini]') && !bucle) anima(); return; } if (!bucle) anima(); const o = act(), s = total(o), t = Math.min(tVista, Math.max(0, s - .01)), yo = ++turno, d = donde(o, t), f = o.g.esc[d.i], x = c.getContext('2d', { alpha: false });
-  $('#ed-dura').textContent = `Dura ${num(Math.round(s))} segundos${ed.sonido && o.g.esc.some(suena) ? '' : ', sin sonido'}.`; if (tocando) $('#ed-t').value = s ? tVista / s * 1000 : 0;
-  if (f?.m.v) { if (tocando) { if (f.m.v.paused) { f.m.v.currentTime = f.ini + d.u; f.m.v.play().catch(() => {}); } } else { await salta(f.m.v, Math.min(f.m.dura - .03, f.ini + d.u)); if (yo !== turno || haciendo) return; } }
-  if (tocando) for (const q of o.g.esc) if (q.m.v && q !== f && !q.m.v.paused) q.m.v.pause(); dibuja(x, t, o);
+  $('#ed-dura').textContent = `Dura ${num(Math.round(s))} segundos${ed.sonido && o.g.esc.some((q) => q.m.v) ? '' : ', sin sonido'}.`; if (tocando) $('#ed-t').value = s ? tVista / s * 1000 : 0;
+  if (f?.m.v && !tocando) { await coloca(f, d.i, d.u); if (yo !== turno || haciendo) return; }
+  if (f?.m.v && tocando) {
+    if (f.el !== copia(f, d.i) || enCurso !== f) { enCurso = f; f.el = copia(f, d.i); const q = o.g.esc[d.i + 1], v = q?.m.v && copia(q, d.i + 1); if (Math.abs(f.el.currentTime - fuente(f, d.u)) > .08) f.el.currentTime = fuente(f, d.u); f.el.play().catch(() => {}); if (v && v !== f.el) { v.pause(); v.currentTime = fuente(q, 0); } }
+    f.el.playbackRate = marcha(f, d.u); if (Math.abs(f.el.currentTime - fuente(f, d.u)) > .3 && !f.el.seeking) f.el.currentTime = fuente(f, d.u);
+  }
+  if (tocando) for (const q of ed.medios) for (const v of [q.v, q.v2]) if (v && v !== f?.el && !v.paused) v.pause(); dibuja(x, t, o);
 }
-function para() { cancelAnimationFrame(tocando); tocando = 0; ed?.medios.forEach((m) => m.v?.pause()); const b = $('#editor [data-e=tocar]'); if (b) b.textContent = 'Ver vídeo'; }
-function toca() {
-  if (tocando) return para(); para(); const ini = performance.now(); tVista = 0; $('#editor [data-e=tocar]').textContent = 'Parar';
+function para() { cancelAnimationFrame(tocando); tocando = 0; enCurso = null; ed?.medios.forEach((m) => { m.v?.pause(); m.v2?.pause(); }); const b = $('#editor [data-e=tocar]'); if (b) b.textContent = 'Ver vídeo'; }
+let enCurso = null;
+async function toca() {
+  if (tocando) return para(); para(); const o1 = act(); $('#editor [data-e=tocar]').textContent = 'Parar'; tocando = -1; await fines(o1); if (tocando !== -1 || act() !== o1) return; if (o1.g.esc[0]?.m.v) await coloca(o1.g.esc[0], 0, 0); if (tocando !== -1) return; const ini = performance.now(); tVista = 0;
   const paso = (t) => { tVista = Math.max(0, t - ini) / 1000; if (!$('#lienzo') || tVista >= total(act())) { tVista = 0; para(); return muestra(); } tocando = requestAnimationFrame(paso); muestra(); }; tocando = requestAnimationFrame(paso);
 }
 const repinta = () => { para(); const y = scrollY, ab = $('.ajustes')?.open; $('#v').innerHTML = vistaCrear(); if (ab && $('.ajustes')) $('.ajustes').open = true; if ($('[data-mini]')) anima(); muestra(); scrollTo(0, y); };
@@ -336,7 +355,7 @@ const irA = (i) => { const T = tiempos(act()); tVista = T.slice(0, i).reduce((a,
 const suelta = () => { ed?.medios.forEach((m) => m.url && URL.revokeObjectURL(m.url)); };
 
 async function crea() {
-  if (haciendo || !ed?.medios.length) return toast('Añade alguna foto o vídeo.'); const c = cta(ed.cuenta), cuando = ed.cuando, varios = marcadas().length > 0, l = varios ? marcadas() : [act()], n = l.length;
+  if (haciendo || !ed?.medios.length) return toast('Añade alguna foto o vídeo.'); const c = cta(ed.cuenta), cuando = ed.cuando, ia = ed.ia, varios = marcadas().length > 0, l = varios ? marcadas() : [act()], n = l.length;
   const mal = (o, t, foco) => { ed.sel = ed.ops.indexOf(o); repinta(); if (foco) $('[data-k=texto]').focus(); toast(t); }, de = (o) => (n > 1 ? ` de «${nombreOp(o)}»` : ''), textos = new Map(), fechas = new Map();
   for (const o of l) {
     const t = o.g.texto.trim(); if (!t) return mal(o, `Escribe el texto de la publicación${de(o)}.`, true); if (textos.has(t)) return mal(o, `El texto${de(o)} es igual al de otro. Cámbialo para no repetir.`, true); textos.set(t, o);
@@ -352,7 +371,7 @@ async function crea() {
       const r = o.tal ? await talCual() : await haceVideo(o, (p) => di(`Haciendo el vídeo${van}… ${Math.round(p * 100)} %. No cierres la app.`));
       if (r.video.size > 50 * MB) throw new Error('grande'); di(`Subiendo el vídeo${van}…`); const s = await pide(c, '', { accion: 'subida' });
       await Promise.all([[s.video, r.video, 'video/mp4'], [s.portada, r.portada, 'image/jpeg']].map(async ([u, body, tipo]) => { const q = await fetch(u, { method: 'PUT', headers: { 'Content-Type': tipo }, body }); if (!q.ok) throw new Error('subida'); }));
-      di('Guardando…'); await pide(c, '', { accion: 'crear', archivo: s.archivo, texto: o.g.texto.trim(), con_ia: ed.ia || conBuzzy(o), fecha: fechas.get(o), aprobar: cuando !== 'borrador', estilo: o.estilo }); hechos++; o.hecho = true; mudo ||= r.mudo;
+      di('Guardando…'); await pide(c, '', { accion: 'crear', archivo: s.archivo, texto: o.g.texto.trim(), con_ia: ia, fecha: fechas.get(o), aprobar: cuando !== 'borrador', estilo: o.estilo }); hechos++; o.hecho = true; mudo ||= r.mudo;
     }
     suelta(); ed = null; tVista = 0; haciendo = false; cambios++; vista = 'proximas'; filtro = c.id; scrollTo(0, 0); await carga();
     toast((n > 1 ? (cuando === 'borrador' ? `${n} borradores guardados. No salen hasta que los apruebes.` : `${n} vídeos programados. Salen solos, cada uno en su día.`) : cuando === 'ya' ? `Enviado a ${c.corto}. TikTok tarda unos minutos en enseñarlo.` : cuando === 'fecha' ? 'Programado. Saldrá solo a su hora.' : 'Borrador guardado. No sale hasta que lo apruebes.') + (mudo ? ' Va sin sonido: no se ha podido leer el del vídeo.' : ''));
@@ -364,20 +383,21 @@ async function crea() {
 document.addEventListener('submit', (ev) => { if (ev.target.id === 'editor') { ev.preventDefault(); crea(); } });
 document.addEventListener('click', (ev) => {
   const b = ev.target.closest?.('#editor [data-e]'); if (!b || haciendo) return; const k = b.dataset.e, x = b.dataset.x, i = +x, o = act(), l = o?.g.esc;
-  if (k === 'tocar') return toca(); if (k === 'ia') return pideIA(); if (k === 'buzzy') return abreBz(); if (k === 'clips') return listaBz();
+  if (k === 'tocar') return toca(); if (k === 'ia') return pideIA();
   if (k === 'marca') { marca(ed.ops[i]); ed.sel = i; tVista = 0; return repinta(); }
   if (k === 'elige') { ed.sel = i; tVista = 0; return repinta(); } if (k === 'otras') { ed.vuelta++; ed.sel = ed.ops.findIndex((q) => !fija(q)); propon(); tVista = 0; return repinta(); }
   if (k === 'fuera') { para(); const m = ed.medios.splice(i, 1)[0]; if (m.url) URL.revokeObjectURL(m.url); for (const g of guiones()) g.esc = g.esc.filter((f) => f.m !== m); ed.ops = ed.ops.filter((q) => !fija(q) || q.g.esc.length); ed.sel = Math.min(ed.sel, ed.ops.length - 1); tVista = 0; propon(); return repinta(); }
   if (k === 'sube' || k === 'baja') { const j = k === 'sube' ? i - 1 : i + 1; [l[i], l[j]] = [l[j], l[i]]; if (!fija(o)) { ed.base.esc = [...l]; ed.orden = true; } return repinta(); }
-  if (k === 'cuando') { ed.cuando = x; if ($('.ed-cuando')) $('.ed-cuando').hidden = x === 'ya'; $('#ed-ya').textContent = botonEd(); } else { o[k] = k === 'ritmo' ? +x : x; const r = $('.repe'); r.textContent = repe(); r.hidden = !repe(); const m = document.querySelectorAll('.op')[ed.sel]; m.querySelector('.sv').textContent = detalle(o); if (!o.nombre) m.querySelector('b').textContent = nombreOp(o); minis(1200, true); muestra(); }
+  if (k === 'corta') { l.splice(i, 1); if (!fija(o)) ed.base.esc = [...l]; tVista = 0; return repinta(); }
+  if (k === 'cuando') { ed.cuando = x; if ($('.ed-cuando')) $('.ed-cuando').hidden = x === 'ya'; $('#ed-ya').textContent = botonEd(); } else { o[k] = k === 'ritmo' ? +x : x; if (k === 'mover') l.forEach((f) => { f.cam = ''; }); if (k === 'paso') l.forEach((f) => { f.entra = ''; }); const r = $('.repe'); r.textContent = repe(); r.hidden = !repe(); const m = document.querySelectorAll('.op')[ed.sel]; m.querySelector('.sv').textContent = detalle(o); if (!o.nombre) m.querySelector('b').textContent = nombreOp(o); minis(1200, true); muestra(); }
   b.parentElement.querySelectorAll('button').forEach((y) => y.setAttribute('aria-pressed', y === b));
 });
 document.addEventListener('input', (ev) => {
   const t = ev.target; if (!ed || !t.closest?.('#editor') || t.type === 'file') return; const o = act(), d = t.dataset;
   if (t.id === 'ed-t') { para(); tVista = t.value / 1000 * total(o); return muestra(); }
   if (d.t1) { o.g.esc[d.t1].texto = t.value; para(); irA(+d.t1); return muestra(); }
-  if (d.ver) { o.g.esc[d.ver].ver = t.value; para(); irA(+d.ver); return muestra(); }
-  if (d.ini || d.dura) { const f = o.g.esc[d.ini || d.dura], v = parseFloat(t.value); if (!Number.isFinite(v)) return; if (d.ini) f.ini = Math.min(Math.max(0, v), f.m.dura - .5); else f.dura = Math.max(1, v); para(); irA(+(d.ini || d.dura)); return muestra(); }
+  if (d.ver) { Object.assign(o.g.esc[d.ver], { ver: t.value, fx: undefined, fy: undefined }); para(); irA(+d.ver); return muestra(); }
+  if (d.ini || d.dura) { const f = o.g.esc[d.ini || d.dura], v = parseFloat(t.value); if (!Number.isFinite(v)) return; if (d.ini) f.ini = Math.min(Math.max(0, v), f.m.dura - .5); else f.dura = Math.max(.5, v); para(); irA(+(d.ini || d.dura)); return muestra(); }
   if (d.md) { ed.ops[d.md].marca.dia = t.value; return; } if (d.mh) { ed.ops[d.mh].marca.hora = +t.value; return; }
   const k = d.k; if (!k) return; const v = t.type === 'checkbox' ? t.checked : k === 'hora' ? +t.value : t.value;
   if (k === 'texto' || k === 'cierre') o.g[k] = v; else if (k === 'color') o.color = v; else ed[k] = v;
@@ -386,5 +406,5 @@ document.addEventListener('input', (ev) => {
 document.addEventListener('change', async (ev) => {
   const t = ev.target; if (t.dataset?.sube !== 'medios' || haciendo) return; const l = [...t.files]; t.value = ''; if (!l.length) return; const yo = ed, hueco = MAX_F - ed.medios.length; let mal = l.length > hueco ? `Como máximo ${MAX_F}.` : ''; haciendo = true; para(); $('#editor').inert = true;
   const hechos = []; for (const [i, a] of l.slice(0, hueco).entries()) { const q = $('#lee-aviso'); if (q) q.textContent = `Abriendo ${i + 1} de ${Math.min(l.length, hueco)}…`; try { hechos.push(await leeMedio(a)); } catch (x) { mal = x.message === 'grande' ? 'Ese vídeo pasa de 200 MB. Córtalo antes en el móvil.' : `No se puede abrir «${a.name}». Prueba con ${a.type.startsWith('video/') ? 'un MP4' : 'un JPG'}.`; } }
-  haciendo = false; if (ed !== yo) return; const solo = !yo.medios.length && hechos.length === 1; yo.medios.push(...hechos); for (const g of guiones()) g.esc.push(...hechos.map((m) => escenaDe(m, solo))); propon(); if (vista === 'crear') repinta(); if (mal) toast(mal);
+  haciendo = false; if (ed !== yo) return; const solo = !yo.medios.length && hechos.length === 1; yo.medios.push(...hechos); for (const g of guiones()) g.esc.push(...hechos.flatMap((m) => planos(m, solo))); propon(); if (vista === 'crear') repinta(); if (mal) toast(mal);
 });
