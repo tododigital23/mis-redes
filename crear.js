@@ -3,7 +3,7 @@
 // El vídeo se hace en este mismo navegador. A internet solo sale el resultado al publicar y, si pides ayuda a la IA, copias pequeñas de las fotos.
 const W = 1080, H = 1920, FPS = 30, MAX_F = 10, MB = 1e6;
 const ESTILOS = { ritmo: 'Palabra a palabra', gigante: 'Letras gigantes', detalle: 'Señala el detalle', relleno: 'Contorno', marcador: 'Rotulador', cine: 'Cine' };
-const MOVER = { auto: 'Variado', golpe: 'Golpe de zoom', acercar: 'Acercar', alejar: 'Alejar', lado: 'De lado', quieto: 'Quieta' }, PASOS = { auto: 'Variados', corte: 'Corte seco', latigo: 'Latigazo', zoom: 'Zoom', destello: 'Destello', fundido: 'Fundido' }, TONO = { vivo: 'Vivo', natural: 'Original', calido: 'Cálido', frio: 'Frío' }, RITMO = { 2: 'Rápido', 3: 'Normal', 4.5: 'Tranquilo' };
+const MOVER = { auto: 'Variado', golpe: 'Golpe de zoom', acercar: 'Acercar', alejar: 'Alejar', lado: 'De lado', quieto: 'Quieta' }, PASOS = { auto: 'Variados', corte: 'Corte seco', latigo: 'Latigazo', zoom: 'Zoom', destello: 'Destello', fundido: 'Fundido' }, TONO = { vivo: 'Vivo', natural: 'Original', calido: 'Cálido', frio: 'Frío' }, RITMO = { 2.2: 'Rápido', 3.2: 'Normal', 4.5: 'Tranquilo' };
 const VER = { c: 'Centro', a: 'Arriba o izquierda', b: 'Abajo o derecha', todo: 'Entera' };
 // g = guion (escenas, frase final y texto). Las propuestas de la app comparten guion; cada una de la IA trae el suyo
 const nuevoEd = () => ({ cuenta: '', medios: [], base: { esc: [], cierre: '', texto: '' }, ops: [], sel: 0, vuelta: 0, idea: '', ia: false, sonido: true, mus: localStorage.getItem(K_MUS) || 'no', mia: null, orden: false, cuando: 'ya', dia: clave(Date.now() + 864e5), hora: 16 });
@@ -33,7 +33,7 @@ function marca(o) {
 function propon() {
   if (!ed) return; const u = usados(ed.cuenta), n = ed.vuelta, l = Object.keys(ESTILOS), v = (x) => (u.indexOf(x) < 0 ? 99 : u.indexOf(x)), orden = [...l].sort((a, b) => v(b) - v(a)); // primero, lo que hace más que no usa
   const colores = [...new Set([...ed.medios.map(colorDe).filter(Boolean), ...PALETA])], antes = act();
-  const mias = [0, 1, 2, 3].map((i) => ({ g: gira1(i + n), estilo: orden[(i + n * 4) % 6], mover: 'auto', paso: 'auto', tono: 'vivo', ritmo: [2, 3, 2, 4.5][(i + n) % 4], color: colores[(i + n * 2) % colores.length] }));
+  const mias = [0, 1, 2, 3].map((i) => ({ g: gira1(i + n), estilo: orden[(i + n * 4) % 6], mover: 'auto', paso: 'auto', tono: 'vivo', ritmo: [3.2, 4.5, 2.2, 3.2][(i + n) % 4], color: colores[(i + n * 2) % colores.length] }));
   const m = ed.medios[0], tal = ed.medios.length === 1 && m.v && m.archivo.type === 'video/mp4' && m.archivo.size <= 50 * MB ? [{ g: gira1(0), tal: true, estilo: '' }] : [];
   ed.ops = [...ed.ops.filter(fija), ...mias, ...tal]; ed.sel = antes && fija(antes) ? Math.max(0, ed.ops.indexOf(antes)) : ed.ops.findIndex((o) => !fija(o));
 }
@@ -44,13 +44,15 @@ const nombreOp = (o) => o.nombre || (o.tal ? 'Tal cual' : ESTILOS[o.estilo]), de
 const lim = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x)), suave = (x) => 1 - (1 - lim(x)) ** 3, rebote = (x) => { const t = lim(x) - 1; return 1 + 2.4 * t ** 3 + 1.4 * t ** 2; };
 const claro = (c) => { const [r, g, b] = [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16)); return r * .299 + g * .587 + b * .114 > 150; };
 // Qué segundo del original se ve en cada instante de la escena. «rampa»: entra a cámara rápida y frena
-const largo = (f) => Math.max(.4, Math.min(f.dura, f.m.dura - f.ini)), rampa = (f) => f.vel === 'rampa' && largo(f) > 1.6;
-const enPantalla = (f) => (f.vel === 'rapida' ? largo(f) / 1.8 : rampa(f) ? largo(f) - .5 : largo(f));
-const fuente = (f, u) => Math.min(f.m.dura - .03, f.ini + (f.vel === 'rapida' ? u * 1.8 : rampa(f) ? (u < .5 ? 3 * u - 2 * u * u : u + .5) : u)), marcha = (f, u) => (f.vel === 'rapida' ? 1.8 : rampa(f) && u < .5 ? 3 - 4 * u : 1);
+// Con texto, el plano dura lo que se tarda en leerlo: se coge más vídeo y, si no hay más, se queda quieto al final. Si el dueño pone la duración a mano, manda él
+const lee = (t) => (t.trim() ? Math.max(2.4, 1.2 + t.trim().split(/\s+/).length * .42) : 0), pant = (d, vel) => (vel === 'rapida' ? d / 1.8 : vel === 'rampa' && d > 1.6 ? d - .5 : d);
+const tramo = (f) => { const n = f.fijo ? 0 : lee(f.texto), vel = n && f.vel === 'rapida' ? '' : f.vel, d = Math.max(.4, Math.min(f.dura, f.m.dura - f.ini)); if (pant(d, vel) >= n) return { ini: f.ini, d, vel, seg: pant(d, vel) }; const d2 = Math.min(f.m.dura, n + (vel === 'rampa' ? .5 : 0)); return { ini: Math.max(0, Math.min(f.ini, f.m.dura - d2)), d: d2, vel, seg: n }; };
+const largo = (f) => tramo(f).d, enPantalla = (f) => tramo(f).seg, conRampa = (r) => r.vel === 'rampa' && r.d > 1.6;
+const fuente = (f, u) => { const r = tramo(f); return Math.min(f.m.dura - .03, r.ini + (r.vel === 'rapida' ? u * 1.8 : conRampa(r) ? (u < .5 ? 3 * u - 2 * u * u : u + .5) : u)); }, marcha = (f, u) => { const r = tramo(f); return r.vel === 'rapida' ? 1.8 : conRampa(r) && u < .5 ? 3 - 4 * u : 1; };
 // En las miniaturas, los vídeos se ven como un folioscopio de pocos fotogramas. La escena que se va usa su último fotograma guardado
 const cuadro = (m, s) => m.cuadros[Math.min(m.cuadros.length - 1, Math.round(s / m.dura * (m.cuadros.length - 1)))];
 const imagen = (f, u, mini, viva) => (!f.m.v ? f.m.img : mini ? cuadro(f.m, fuente(f, u)) : viva ? f.el || f.m.v : f.fin?.k === claveFin(f) ? f.fin.c : cuadro(f.m, fuente(f, u)));
-const claveFin = (f) => `${f.ini}|${f.dura}|${f.vel}`, CAMARAS = ['golpe', 'acercar', 'lado', 'alejar'], ENTRADAS = ['corte', 'latigo', 'corte', 'zoom'];
+const claveFin = (f) => JSON.stringify(tramo(f)), CAMARAS = ['golpe', 'acercar', 'lado', 'alejar'], ENTRADAS = ['corte', 'latigo', 'corte', 'zoom'];
 const camara = (o, i) => o.g.esc[i].cam || (o.mover === 'auto' ? CAMARAS[i % 4] : o.mover), entraDe = (o, i) => (o.g.esc[i]?.entra) || (o.paso === 'auto' ? (i === o.g.esc.length ? 'fundido' : ENTRADAS[i % 4]) : o.paso);
 const TONOS = { natural: '', vivo: 'contrast(1.07) saturate(1.16)', calido: 'contrast(1.05) saturate(1.12) sepia(.1)', frio: 'contrast(1.07) saturate(1.05) hue-rotate(6deg)' };
 // Pinta la imagen a pantalla completa y devuelve dónde ha quedado el punto importante
@@ -115,9 +117,8 @@ function escena(x, i, u, dur, mini, viva = true) {
   escribe(x, op.g.cierre, u, { sitio: 'centro' }); op = antes; const us = cta(ed?.cuenta)?.usuario; if (us) { x.save(); x.globalAlpha *= suave((u - .5) / .4); x.font = `600 50px ${SANS}`; x.textBaseline = 'middle'; x.textAlign = ['gigante', 'marcador', 'cine'].includes(op.estilo) ? 'left' : 'center'; x.fillStyle = '#fff'; x.fillText(`@${us}`, x.textAlign === 'left' ? X0 : X0 + ANCHO / 2, 1240); x.restore(); }
 }
 // Una foto dura lo que marca el ritmo, o más si su texto necesita más para leerse. Un vídeo dura el trozo elegido
-const lee = (t) => (t.trim() ? .9 + t.trim().split(/\s+/).length * .28 : 0);
 function tiempos(o) {
-  const l = o.g.esc.map((f) => (f.m.v ? enPantalla(f) : Math.max(f.seg || o.ritmo, lee(f.texto)))); if (o.g.cierre.trim()) l.push(Math.max(1.8, lee(o.g.cierre) + .1)); const s = l.reduce((a, b) => a + b, 0), hay = o.g.esc.some((f) => f.m.v); return s && s < 3 && !hay ? l.map((x) => x * 3 / s) : l;
+  const l = o.g.esc.map((f) => (f.m.v ? enPantalla(f) : Math.max(f.seg || o.ritmo, lee(f.texto)))); if (o.g.cierre.trim()) l.push(Math.max(2.8, lee(o.g.cierre))); const s = l.reduce((a, b) => a + b, 0), hay = o.g.esc.some((f) => f.m.v); return s && s < 3 && !hay ? l.map((x) => x * 3 / s) : l;
 }
 const total = (o) => tiempos(o).reduce((a, b) => a + b, 0);
 const donde = (o, t) => { const T = tiempos(o); let i = 0, a = 0; while (i < T.length - 1 && t >= a + T[i]) a += T[i++]; return { T, i, a, u: t - a }; };
@@ -157,7 +158,7 @@ async function leeMedio(a) {
 }
 const escenaDe = (m, solo) => ({ m, texto: '', ver: m.v && m.v.videoWidth > m.v.videoHeight ? 'todo' : 'c', ini: 0, dura: m.v ? Math.min(m.dura, solo ? 15 : 4) : 0 });
 // Un vídeo largo no se deja en una sola toma: se reparte en varios planos cortos
-const planos = (m, solo) => { if (!m.v || m.dura < 5) return [escenaDe(m, solo)]; const n = lim(Math.round(m.dura / 3), 2, solo ? 6 : 3), d = Math.min(2.4, m.dura / n); return Array.from({ length: n }, (_, i) => ({ ...escenaDe(m), ini: +((m.dura - d) * i / (n - 1)).toFixed(1), dura: d, vel: i % 3 === 1 ? 'rampa' : '' })); };
+const planos = (m, solo) => { if (!m.v || m.dura < 5) return [escenaDe(m, solo)]; const n = lim(Math.round(m.dura / 3.6), 2, solo ? 5 : 3), d = Math.min(3, m.dura / n); return Array.from({ length: n }, (_, i) => ({ ...escenaDe(m), ini: +((m.dura - d) * i / (n - 1)).toFixed(1), dura: d, vel: i % 3 === 1 ? 'rampa' : '' })); };
 const guiones = () => [ed.base, ...ed.ops.filter(fija).map((o) => o.g)];
 
 // ---------- hacer el MP4 ----------
@@ -217,7 +218,7 @@ const caja0 = (modo, f) => new Promise((ok, mal) => { const a = indexedDB.open('
 const borraEd = () => caja0('readwrite', (s) => s.delete(1)).catch(() => {});
 async function guardaEd() {
   const g = act().g;
-  try { await caja0('readwrite', (s) => s.put({ cuando: Date.now(), cuenta: ed.cuenta, idea: ed.idea, archivos: ed.medios.map((m) => m.archivo), escenas: ed.base.esc.map(({ m, texto, ver, ini, dura, vel }) => ({ i: ed.medios.indexOf(m), texto, ver, ini, dura, vel })), cierre: g.cierre, texto: g.texto, mus: ed.mus, mia: ed.mia?.archivo }, 1)); } catch { /* sin sitio: si se cierra la app, se vuelven a elegir */ }
+  try { await caja0('readwrite', (s) => s.put({ cuando: Date.now(), cuenta: ed.cuenta, idea: ed.idea, archivos: ed.medios.map((m) => m.archivo), escenas: ed.base.esc.map(({ m, texto, ver, ini, dura, vel, fijo }) => ({ i: ed.medios.indexOf(m), texto, ver, ini, dura, vel, fijo })), cierre: g.cierre, texto: g.texto, mus: ed.mus, mia: ed.mia?.archivo }, 1)); } catch { /* sin sitio: si se cierra la app, se vuelven a elegir */ }
 }
 // Devuelve las fotos en su orden; null en las que ya no se pueden abrir
 async function traeEd() {
@@ -233,10 +234,10 @@ let espera = null, enviados = [];
 // Fotogramas repartidos por todo el vídeo, con su segundo. Entre todos, 24 imágenes como mucho
 const repartidos = (m, n) => { const q = m.cuadros.length, k = Math.min(n, q); return Array.from({ length: k }, (_, i) => Math.round(i * (q - 1) / Math.max(1, k - 1))); }, porVideo = (l) => { const v = l.filter((m) => m.v).length; return Math.max(2, Math.floor((24 - (l.length - v)) / Math.max(1, v))); };
 const segundo = (m, i) => +(m.dura * i / (m.cuadros.length - 1)).toFixed(1), vistazo = (m, l) => { const k = repartidos(m, porVideo(l)); return { img: k.map((i) => b64de(m.cuadros[i])), t: k.map((i) => segundo(m, i)) }; };
-const escenaIA = (m, x) => { const f = { ...escenaDe(m), texto: x.texto, marca: x.destaca, sitio: x.sitio, cam: x.camara, entra: x.entrada, vel: x.velocidad, fx: x.foco?.[0], fy: x.foco?.[1] }, d = lim(x.hasta - x.desde, .6, 15); return m.v ? Object.assign(f, { ini: lim(x.desde, 0, Math.max(0, m.dura - .6)), dura: d }) : Object.assign(f, { seg: lim(d, .8, 6) }); };
+const escenaIA = (m, x) => { const f = { ...escenaDe(m), texto: x.texto, marca: x.destaca, sitio: x.sitio, cam: x.camara, entra: x.entrada, vel: x.velocidad, fx: x.foco?.[0], fy: x.foco?.[1] }, d = lim(x.hasta - x.desde, x.velocidad === 'rapida' ? 2.5 : 1.4, 15); return m.v ? Object.assign(f, { ini: lim(x.desde, 0, Math.max(0, m.dura - 1.4)), dura: d }) : Object.assign(f, { seg: lim(d, 1.6, 8) }); };
 // Añade las propuestas de la IA. l = las fotos y vídeos que se enviaron, en su orden
 function ponIA(props, l) {
-  if (!ed) return; const nuevas = props.map((p) => ({ ia: true, nombre: p.nombre, estilo: p.estilo, mover: 'auto', paso: 'auto', tono: p.tono, ritmo: 2, color: p.color, g: { esc: p.escenas.filter((x) => ed.medios.includes(l[x.medio])).map((x) => escenaIA(l[x.medio], x)), cierre: p.cierre, texto: p.publicacion } })).filter((o) => o.g.esc.length);
+  if (!ed) return; const nuevas = props.map((p) => ({ ia: true, nombre: p.nombre, estilo: p.estilo, mover: 'auto', paso: 'auto', tono: p.tono, ritmo: 3.2, color: p.color, g: { esc: p.escenas.filter((x) => ed.medios.includes(l[x.medio])).map((x) => escenaIA(l[x.medio], x)), cierre: p.cierre, texto: p.publicacion } })).filter((o) => o.g.esc.length);
   if (!nuevas.length) return toast('Las propuestas eran para fotos que ya has quitado.'); ed.ops = [...nuevas, ...ed.ops.filter((o) => !o.ia || o.marca)]; ed.sel = 0; tVista = 0;
   if (vista === 'crear') { repinta(); $('#paso3')?.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion:reduce)').matches ? 'auto' : 'smooth' }); } toast(`Listo: ${nuevas.length} vídeos para elegir${vista === 'crear' ? '' : ' en Crear'}. Revisa los datos antes de publicar.`);
 }
@@ -293,7 +294,7 @@ async function parteIA(b) {
 
 // ---------- pantalla ----------
 const chips = (k, o, v) => `<div class="filtro chips" role="group">${Object.entries(o).map(([x, t]) => `<button type="button" data-e="${k}" data-x="${x}" aria-pressed="${String(v) === x}">${t}</button>`).join('')}</div>`;
-const miniDe = (f) => { if (!f.m.v) return f.m.mini; const c = cuadro(f.m, f.ini + largo(f) / 2); return c.mini ||= lienzoDe(c, c.width, c.height, 200).toDataURL('image/jpeg', .8); };
+const miniDe = (f) => { if (!f.m.v) return f.m.mini; const c = cuadro(f.m, tramo(f).ini + largo(f) / 2); return c.mini ||= lienzoDe(c, c.width, c.height, 200).toDataURL('image/jpeg', .8); };
 const tira = () => act().g.esc.map((f, i, l) => { const q = f.m.v ? 'vídeo' : 'foto'; return `<li class="ef"><img src="${miniDe(f)}" alt=""><div><label><span class="sv">Texto sobre ${f.m.v ? 'el vídeo' : 'la foto'} ${i + 1} (opcional)</span><textarea rows="2" maxlength="90" data-t1="${i}">${e(f.texto)}</textarea></label>${f.m.v ? `<div class="dos2"><label><span class="sv">Empieza en (s)</span><input type="number" min="0" max="${Math.floor(f.m.dura)}" step="0.1" value="${f.ini}" data-ini="${i}"></label><label><span class="sv">Dura (s)</span><input type="number" min="0.5" max="60" step="0.1" value="${+largo(f).toFixed(1)}" data-dura="${i}"></label></div>` : ''}<label><span class="sv">Parte que se ve</span><select data-ver="${i}">${Object.entries(VER).map(([k, t]) => `<option value="${k}" ${f.ver === k ? 'selected' : ''}>${t}</option>`).join('')}</select></label><div class="acc fila-f"><button type="button" class="bot" data-e="sube" data-x="${i}" ${i ? '' : 'disabled'} aria-label="Poner antes ${q} ${i + 1}">↑</button><button type="button" class="bot" data-e="baja" data-x="${i}" ${i < l.length - 1 ? '' : 'disabled'} aria-label="Poner después ${q} ${i + 1}">↓</button>${l.length > 1 ? `<button type="button" class="bot" data-e="corta" data-x="${i}" aria-label="Quitar ${q} ${i + 1} de este vídeo">Quitar</button>` : ''}</div></div></li>`; }).join('');
 const repe = () => (act()?.estilo && usados(ed.cuenta)[0] === act().estilo ? 'El último vídeo de esta cuenta ya usa este estilo. Elige otro para no repetir.' : '');
 const horasEd = (h) => Array.from({ length: 24 }, (_, i) => `<option value="${i}" ${i === h ? 'selected' : ''}>${String(i).padStart(2, '0')}:00</option>`).join('');
@@ -394,7 +395,7 @@ document.addEventListener('input', (ev) => {
   if (t.id === 'ed-t') { para(); tVista = t.value / 1000 * total(o); return muestra(); }
   if (d.t1) { o.g.esc[d.t1].texto = t.value; para(); irA(+d.t1); return muestra(); }
   if (d.ver) { Object.assign(o.g.esc[d.ver], { ver: t.value, fx: undefined, fy: undefined }); para(); irA(+d.ver); return muestra(); }
-  if (d.ini || d.dura) { const f = o.g.esc[d.ini || d.dura], v = parseFloat(t.value); if (!Number.isFinite(v)) return; if (d.ini) f.ini = Math.min(Math.max(0, v), f.m.dura - .5); else f.dura = Math.max(.5, v); para(); irA(+(d.ini || d.dura)); return muestra(); }
+  if (d.ini || d.dura) { const f = o.g.esc[d.ini || d.dura], v = parseFloat(t.value); if (!Number.isFinite(v)) return; if (d.ini) f.ini = Math.min(Math.max(0, v), f.m.dura - .5); else { f.dura = Math.max(.5, v); f.fijo = true; } para(); irA(+(d.ini || d.dura)); return muestra(); }
   if (d.md) { ed.ops[d.md].marca.dia = t.value; return; } if (d.mh) { ed.ops[d.mh].marca.hora = +t.value; return; }
   const k = d.k; if (!k) return; const v = t.type === 'checkbox' ? t.checked : k === 'hora' ? +t.value : t.value;
   if (k === 'texto' || k === 'cierre') o.g[k] = v; else if (k === 'color') o.color = v; else ed[k] = v;
