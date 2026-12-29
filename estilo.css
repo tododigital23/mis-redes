@@ -1,5 +1,5 @@
-:root{--fondo:#edf1f3;--hoja:#fff;--tinta:#14222b;--suave:#566872;--linea:#d5dde1;--accion:#1d4ed0;--sobre:#fff;--ok:#0d6844;--okf:#dff2e8;--av:#825000;--avf:#fdefd2;--sombra:0 18px 50px #0e1c2540}
-@media (prefers-color-scheme:dark){:root{--fondo:#0f181d;--hoja:#18242b;--tinta:#e8eef1;--suave:#9fb0b9;--linea:#2b3a43;--accion:#8fb0ff;--sobre:#0d1720;--ok:#7fdcb0;--okf:#143a2b;--av:#ffce80;--avf:#41300f;--sombra:0 18px 50px #000a}}
+:root{--fondo:#edf1f3;--hoja:#fff;--tinta:#14222b;--suave:#566872;--linea:#d5dde1;--accion:#1d4ed0;--sobre:#fff;--ok:#0d6844;--okf:#dff2e8;--av:#825000;--avf:#fdefd2;--mal:#b3261e;--sombra:0 18px 50px #0e1c2540}
+@media (prefers-color-scheme:dark){:root{--fondo:#0f181d;--hoja:#18242b;--tinta:#e8eef1;--suave:#9fb0b9;--linea:#2b3a43;--accion:#8fb0ff;--sobre:#0d1720;--ok:#7fdcb0;--okf:#143a2b;--av:#ffce80;--avf:#41300f;--mal:#ffb4ab;--sombra:0 18px 50px #000a}}
 *{box-sizing:border-box}
 [hidden]{display:none!important}
 body{margin:0;background:var(--fondo);color:var(--tinta);font:15px/1.45 "Segoe UI Variable Text","Segoe UI",system-ui,-apple-system,Roboto,sans-serif}
@@ -141,3 +141,8 @@ a.bot{display:inline-flex;align-items:center;text-decoration:none;color:inherit}
 .ias{display:grid;gap:10px;margin:4px 0 12px}.ia-op{display:grid;gap:3px;text-align:left;padding:14px 16px;border:2px solid var(--linea);border-radius:14px;background:none;color:inherit;font:inherit;cursor:pointer;min-height:44px}.ia-op:hover,.ia-op[aria-pressed=true]{border-color:var(--accion)}.ia-op b{font-size:17px}
 .mars{list-style:none;margin:14px 0 0;padding:0;display:grid;gap:14px}.mars li{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px 12px}.mars b{grid-column:1/-1}
 @media (max-width:720px){.ia-fila>.bot{grid-column:2;justify-self:start}}
+.bot.peligro{color:var(--mal)}
+.tanda{display:flex;gap:8px;flex-wrap:wrap;align-items:center;justify-content:flex-end;margin-bottom:14px}.tanda.on{position:sticky;top:0;z-index:4;background:var(--fondo);padding:10px 0;border-bottom:1px solid var(--linea)}.tanda b{margin-right:auto}
+.marcar{display:flex;gap:10px;align-items:center;min-height:46px;padding:0 16px;border:1px solid var(--linea);border-radius:9px;background:var(--hoja);font-weight:600;cursor:pointer}.marcar input{width:20px;height:20px;min-height:0;margin:0;accent-color:var(--accion)}.marcar:has(:checked){border-color:var(--accion)}
+.oculto{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+@media (max-width:720px){.fila .marcar{grid-column:1/-1}.fila .acc .bot{padding:0 8px}.tanda.on b{width:100%}.tanda.on .bot{flex:1;padding:0 8px}}

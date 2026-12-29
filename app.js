@@ -77,13 +77,17 @@ const NO = {
   cambio: 'Esta publicación ha cambiado mientras la mirabas. Revísala otra vez.', ya_salio: 'Ya ha empezado a publicarse y no se puede cambiar.',
   muchas_fotos: 'Ya hay 20 fotos. Quita alguna antes de añadir otra.', publicando: 'Se está publicando algo ahora mismo. Prueba dentro de media hora.', hora_pasada: 'Esa hora ya ha pasado. Elige otra.', sesion: 'Tu sesión ha caducado. Cierra sesión y vuelve a entrar.', permiso: 'Tu usuario no tiene acceso a esta cuenta.',
 };
+// Manda el cambio de una publicación tal como se ve y guarda aquí cómo queda
+async function aplica(c, p, accion, nueva) {
+  const n = (await pide(cta(c), '', { accion, id: p.id, estado: p.estado, fecha: p.fecha, texto: p.texto, fotos: p.fotos, nueva })).publicacion;
+  cambios++; const l = datos[c].publicaciones, i = l.findIndex((x) => x.id === p.id); if (i >= 0) accion === 'descartar' ? l.splice(i, 1) : l[i] = n; return n;
+}
 async function cambia(b, accion, nueva) {
   const id = b.dataset.id, c = b.dataset.c, d = datos[c], p = d?.publicaciones.find((x) => x.id === id); if (!p) return;
   const todos = document.querySelectorAll(`[data-id="${id}"][data-c="${c}"]:not(.mini)`); todos.forEach((x) => { x.disabled = true; });
   try {
-    const n = (await pide(cta(c), '', { accion, id, estado: p.estado, fecha: p.fecha, texto: p.texto, fotos: p.fotos, nueva })).publicacion;
-    cambios++; const l = datos[c].publicaciones, i = l.findIndex((x) => x.id === id), fuera = accion === 'descartar'; if (i >= 0) fuera ? l.splice(i, 1) : l[i] = n;
-    pinta(); if (fuera) { $('#ficha').close(); return toast('Descartada. No se publicará.'); } if ($('#ficha').open) ficha({ ...n, cuenta: c });
+    const n = await aplica(c, p, accion, nueva);
+    pinta(); if ($('#ficha').open) ficha({ ...n, cuenta: c });
     const cuandoSale = `${f(n.fecha, { weekday: 'long', day: 'numeric', month: 'long' })} a las ${hora(n.fecha)}`;
     toast(accion === 'aprobar' ? `Aprobada. Saldrá el ${cuandoSale}.` : accion === 'pausar' ? 'Pausada. No saldrá hasta que la apruebes.' : accion === 'pedir' ? (nueva ? 'Pedido guardado. No saldrá hasta que apruebes la versión nueva.' : 'Pedido anulado. Falta aprobarla.') : accion === 'texto' ? (n.estado === 'approved' ? `Texto guardado. Sigue aprobada para el ${cuandoSale}.` : 'Texto guardado. Falta aprobarla.') : `Cambiada al ${cuandoSale}.${n.estado === 'draft' ? ' Falta aprobarla.' : ''}`);
   } catch (x) {
@@ -92,6 +96,31 @@ async function cambia(b, accion, nueva) {
     if (x.message !== 'hora_pasada') { if ($('#ficha').open) $('#ficha').close(); cambios++; carga(); }
   }
 }
+// Pausar o borrar una o varias. Borrar pausa primero: mientras decides, ninguna sale. elegidas = las marcadas en Próximas (null = sin elegir)
+let elegidas = null, porBorrar = [], ocupado = false;
+const deClave = (k) => { const [c, id] = k.split('|'), p = datos[c]?.publicaciones.find((x) => x.id === id); return p && editable(p) ? { c, p } : null; };
+const cuantas = (n, una, varias) => (n === 1 ? `1 ${una}` : `${n} ${varias}`);
+async function enTanda(claves, accion) {
+  const bien = [], mal = []; ocupado = true; for (const x of document.querySelectorAll('.tanda button,#alta .bot')) x.disabled = true;
+  for (const k of claves) { const x = deClave(k); if (!x) { mal.push('cambio'); continue; } if (accion === 'pausar' && x.p.estado === 'draft') { bien.push(k); continue; } try { await aplica(x.c, x.p, accion); bien.push(k); } catch (er) { mal.push(er.message); } }
+  ocupado = false; pinta(); if (mal.length) { cambios++; carga(); } return { bien, mal };
+}
+const noHechas = (mal) => (mal.length === 1 ? ` Una no se ha podido cambiar: ${(NO[mal[0]] || 'no sé si se ha guardado. Mira cómo ha quedado.').replace(/^./, (x) => x.toLowerCase())}` : mal.length ? ` ${mal.length} no se han podido cambiar. Mira cómo han quedado.` : '');
+async function pausaVarias() {
+  const l = [...elegidas].filter((k) => deClave(k)?.p.estado === 'approved'); if (!l.length) return toast('Las que has elegido ya están en pausa.');
+  const { bien, mal } = await enTanda(l, 'pausar'); elegidas = null; pinta(); toast(`${bien.length ? `${cuantas(bien.length, 'pausada. No saldrá', 'pausadas. No saldrán')} hasta que ${bien.length === 1 ? 'la' : 'las'} apruebes.` : ''}${noHechas(mal)}`.trim());
+}
+async function borra(claves) {
+  const antes = claves.filter((k) => deClave(k)?.p.estado === 'approved').length, { bien, mal } = await enTanda(claves, 'pausar'); if ($('#ficha').open) $('#ficha').close();
+  if (!bien.length) return toast(noHechas(mal).trim()); porBorrar = bien; const n = bien.length, una = n === 1, dice = antes > mal.length;
+  caja(`<p>${una ? `«${titulo(deClave(bien[0]).p)}».` : `Son ${n} publicaciones.`} ${dice ? `Ya ${una ? 'está en pausa: no saldrá' : 'están en pausa: no saldrán'}.` : una ? 'Está en borrador: no saldrá si no la apruebas.' : 'Están en borrador: no saldrán si no las apruebas.'}${e(noHechas(mal))}</p><p class="sv">Si ${una ? 'la borras, desaparece' : 'las borras, desaparecen'} de la app y no se ${una ? 'puede' : 'pueden'} recuperar desde aquí.</p><div class="acc"><button class="bot peligro" data-a="borrar-si">${una ? 'Sí, borrarla' : `Sí, borrar las ${n}`}</button><button class="bot" data-a="cerrar">${dice ? 'Dejar en pausa' : 'No borrar'}</button></div>`, una ? '¿Borrar esta publicación?' : `¿Borrar ${n} publicaciones?`);
+}
+async function borraSi() {
+  const { bien, mal } = await enTanda(porBorrar, 'descartar'); porBorrar = []; elegidas = null; $('#alta').close(); pinta();
+  toast(`${bien.length ? `${cuantas(bien.length, 'borrada. No se publicará.', 'borradas. No se publicarán.')}` : ''}${noHechas(mal)}`.trim());
+}
+const tanda = (l) => { const q = l.filter(editable); if (!q.length) return ''; if (!elegidas) return '<div class="tanda"><button class="bot" data-a="elegir">Elegir varias</button></div>';
+  const n = q.filter((p) => elegidas.has(`${p.cuenta}|${p.id}`)).length; return `<div class="tanda on"><b>${n ? cuantas(n, 'elegida', 'elegidas') : 'Marca las que quieras'}</b><button class="bot" data-a="pausar-varias" ${n ? '' : 'disabled'}>Pausar</button><button class="bot peligro" data-a="borrar-varias" ${n ? '' : 'disabled'}>Borrar</button><button class="bot" data-a="elegir-todas">${n === q.length ? 'Ninguna' : 'Todas'}</button><button class="bot" data-a="elegir-no">Cancelar</button></div>`; };
 // Si has escrito en el texto y no lo has guardado, no se aprueba el texto antiguo por error
 const sinGuardar = (n = 'texto') => { const t = $(`#ficha [name=${n}]`); return $('#ficha').open && t && t.value.trim() !== t.defaultValue.trim(); };
 // Hora de España -> fecha exacta. Devuelve null si esa hora no existe (cambio de hora de marzo).
@@ -169,9 +198,10 @@ const V = {
   },
   proximas() {
     const g = {}; todas().filter(PEND).sort((a, b) => new Date(a.fecha) - new Date(b.fecha)).forEach((p) => (g[clave(p.fecha)] ??= []).push(p));
+    if (elegidas) elegidas = new Set([...elegidas].filter(deClave));
     const sin = C().filter((p) => (!filtro || p.id === filtro) && datos[p.id] && !datos[p.id].fallo && !datos[p.id].publicaciones.some(PEND));
     return cab('Próximas', filtros()) + avisos() + sin.map((c) => `<p class="nota">${e(c.nombre)} ${c.tt ? 'no tiene nada programado. Hazlo en Crear.' : c.proy && !datos[c.id].negocio?.ficha ? 'aún no tiene los datos del negocio. Ábrela en Cuentas y pulsa Negocio.' : c.proy && !datos[c.id].negocio.ficha.activa ? 'tiene la preparación automática apagada.' : c.proy ? 'no tiene nada programado. Se prepara solo cada mañana.' : 'no tiene nada programado.'}</p>`).join('')
-      + Object.entries(g).map(([d, ps]) => `<section class="dia"><div class="fecha"><b>${+d.slice(8)}</b><span>${f(ps[0].fecha, { weekday: 'long' })}, ${f(ps[0].fecha, { month: 'long' })}</span></div><div>${ps.map((p) => `<article class="fila">${mini(p, TIPO[p.tipo] ? `<span class="n">${TIPO[p.tipo]}</span>` : '')}<div><p class="meta"><span>${e(cta(p.cuenta).nombre)}</span><span>${hora(p.fecha)}</span></p><h2 class="tit">${titulo(p)}</h2><p class="meta">${est(p)}<span>${redes(p)}</span>${p.pedido ? '<span>Cambio pedido</span>' : ''}${p.estado === 'draft' && pasada(p) ? '<span>Su hora ya pasó</span>' : ''}</p></div><div class="acc">${boton(p)}<button class="bot" data-a="ver" data-id="${e(p.id)}" data-c="${p.cuenta}">${editable(p) ? 'Ver y cambiar' : 'Ver'}</button></div></article>`).join('')}</div></section>`).join('');
+      + tanda(todas().filter(PEND)) + Object.entries(g).map(([d, ps]) => `<section class="dia"><div class="fecha"><b>${+d.slice(8)}</b><span>${f(ps[0].fecha, { weekday: 'long' })}, ${f(ps[0].fecha, { month: 'long' })}</span></div><div>${ps.map((p) => `<article class="fila">${mini(p, TIPO[p.tipo] ? `<span class="n">${TIPO[p.tipo]}</span>` : '')}<div><p class="meta"><span>${e(cta(p.cuenta).nombre)}</span><span>${hora(p.fecha)}</span></p><h2 class="tit">${titulo(p)}</h2><p class="meta">${est(p)}<span>${redes(p)}</span>${p.pedido ? '<span>Cambio pedido</span>' : ''}${p.estado === 'draft' && pasada(p) ? '<span>Su hora ya pasó</span>' : ''}</p></div>${elegidas && editable(p) ? `<label class="marcar"><input type="checkbox" data-sel="${p.cuenta}|${e(p.id)}" ${elegidas.has(`${p.cuenta}|${p.id}`) ? 'checked' : ''}><span>Elegir<span class="oculto"> ${titulo(p)}</span></span></label>` : `<div class="acc">${boton(p)}<button class="bot" data-a="ver" data-id="${e(p.id)}" data-c="${p.cuenta}">${editable(p) ? 'Ver y cambiar' : 'Ver'}</button>${editable(p) ? `<button class="bot peligro" data-a="borrar" ${ids(p)}>Borrar</button>` : ''}</div>`}</article>`).join('')}</div></section>`).join('');
   },
   publicadas() {
     const l = todas().filter((p) => !PEND(p)).sort((a, b) => new Date(b.fecha) - new Date(a.fecha)), m = C().some((p) => (!filtro || p.id === filtro) && hayMas(p));
@@ -306,23 +336,24 @@ $('#alta').addEventListener('change', async (ev) => {
   for (const a of l) { try { const data = await reduce(a); await fotos(c, () => pide(cta(c), '', { accion: 'foto', data })); } catch (x) { mal = NO[x.message] || 'Alguna foto no se ha podido subir. Prueba con otra o en JPG.'; if (x.message === 'muchas_fotos') break; } }
   i.disabled = false; i.value = ''; toast(mal || (l.length === 1 ? 'Foto añadida.' : 'Fotos añadidas.'));
 });
-function entrada() { datos = {}; vista = 'proximas'; filtro = ''; $('#v').textContent = ''; $('#app').hidden = true; $('#entrada').hidden = false; for (const d of document.querySelectorAll('dialog[open]')) d.close(); $('#seguir').hidden = !sessionStorage.getItem(KV); }
+function entrada() { elegidas = null; datos = {}; vista = 'proximas'; filtro = ''; $('#v').textContent = ''; $('#app').hidden = true; $('#entrada').hidden = false; for (const d of document.querySelectorAll('dialog[open]')) d.close(); $('#seguir').hidden = !sessionStorage.getItem(KV); }
 function ficha(p) {
   const d = $('#ficha'), dejado = d.open && $('#ficha [name=pedido]')?.value, l = enlaces(p), // lo escrito y no pedido no se pierde al guardar otra cosa
     ed = editable(p), fotos = p.fotos.map(web).filter(Boolean);
   const cuando = cta(p.cuenta).proy ? '9:00' : '12:00', suya = ed, sinPedir = !ed || esT(p), que = p.tipo === 'reel' ? 'el vídeo' : p.fotos.length > 1 ? 'las imágenes' : 'la imagen';
   const pide = sinPedir ? '' : p.pedido ? `<section class="res"><h3>Cambio pedido</h3><p class="texto">${e(p.pedido)}</p><p class="sv">Se prepara cada día a las ${cuando}, hora de España. Después verás aquí la versión nueva para aprobarla. Si la apruebas ahora, saldrá sin el cambio.</p><div class="acc"><button class="bot" data-a="anular" ${ids(p)}>Anular el pedido</button></div></section>`
     : `<form class="redacta pide" ${ids(p)}><label>¿Quieres cambiar ${que}?<textarea name="pedido" rows="3" maxlength="600" placeholder="Por ejemplo: pon otra foto en la portada"></textarea></label><p class="sv">Claude prepara la versión nueva a las ${cuando}, hora de España.${p.estado === 'approved' ? ' Mientras tanto queda en borrador y no sale.' : ''} Tendrás que aprobarla.</p><div class="acc"><button class="bot" ${ids(p)}>Pedir el cambio</button></div></form>`;
-  d.innerHTML = `<div class="dentro"><div class="arriba"><p class="meta"><b style="color:var(--tinta)">${e(cta(p.cuenta).nombre)}</b>${est(p)}</p><button class="x" data-a="cerrar" aria-label="Cerrar">×</button></div>${video(p) ? `<video class="clip" src="${video(p)}" poster="${fotos[0]}" controls playsinline preload="metadata" aria-label="Vídeo"></video>` : fotos.length ? `<div class="pase" tabindex="0" aria-label="Fotos">${fotos.map((x, i) => `<img src="${x}" alt="Foto ${i + 1} de ${fotos.length}">`).join('')}</div>` : ''}<p class="sv">${p.estado === 'published' ? 'Salió el' : p.estado === 'approved' ? 'Saldrá el' : 'Prevista para el'} ${f(p.fecha, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })} a las ${hora(p.fecha)} (hora de España), en ${redes(p)}.</p>${ed ? `${p.estado === 'draft' && pasada(p) ? '<p class="nota" style="margin:0">Su hora ya pasó. Elige otra para poder aprobarla.</p>' : ''}${boton(p) ? `<div class="acc">${boton(p)}</div>` : ''}${horas(p)}` : ''}${p.estado === 'failed' ? '<p class="sv">No se repite sola, por si llegó a salir en alguna red. Míralo antes en ${redes(p)}.</p>' : ''}${p.error && p.estado !== 'published' ? `<p class="nota" style="margin:0">Último error: ${e(p.error)}</p>` : ''}${l ? `<p class="meta">${l}</p>` : ''}${bloqueR(p)}${suya ? `<form class="redacta" ${ids(p)}><label>Texto<textarea name="texto" rows="12" maxlength="2200" required>${e(p.texto)}</textarea></label><div class="acc"><button class="bot" ${ids(p)}>${p.estado === 'approved' ? 'Guardar y mantener aprobada' : 'Guardar texto'}</button>${p.estado === 'draft' ? `<button type="button" class="bot" data-a="descartar" ${ids(p)}>Descartar</button>` : ''}</div></form>${pide}` : `<p class="texto">${e(p.texto)}</p>`}</div>`;
+  d.innerHTML = `<div class="dentro"><div class="arriba"><p class="meta"><b style="color:var(--tinta)">${e(cta(p.cuenta).nombre)}</b>${est(p)}</p><button class="x" data-a="cerrar" aria-label="Cerrar">×</button></div>${video(p) ? `<video class="clip" src="${video(p)}" poster="${fotos[0]}" controls playsinline preload="metadata" aria-label="Vídeo"></video>` : fotos.length ? `<div class="pase" tabindex="0" aria-label="Fotos">${fotos.map((x, i) => `<img src="${x}" alt="Foto ${i + 1} de ${fotos.length}">`).join('')}</div>` : ''}<p class="sv">${p.estado === 'published' ? 'Salió el' : p.estado === 'approved' ? 'Saldrá el' : 'Prevista para el'} ${f(p.fecha, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })} a las ${hora(p.fecha)} (hora de España), en ${redes(p)}.</p>${ed ? `${p.estado === 'draft' && pasada(p) ? '<p class="nota" style="margin:0">Su hora ya pasó. Elige otra para poder aprobarla.</p>' : ''}${boton(p) ? `<div class="acc">${boton(p)}</div>` : ''}${horas(p)}` : ''}${p.estado === 'failed' ? '<p class="sv">No se repite sola, por si llegó a salir en alguna red. Míralo antes en ${redes(p)}.</p>' : ''}${p.error && p.estado !== 'published' ? `<p class="nota" style="margin:0">Último error: ${e(p.error)}</p>` : ''}${l ? `<p class="meta">${l}</p>` : ''}${bloqueR(p)}${suya ? `<form class="redacta" ${ids(p)}><label>Texto<textarea name="texto" rows="12" maxlength="2200" required>${e(p.texto)}</textarea></label><div class="acc"><button class="bot" ${ids(p)}>${p.estado === 'approved' ? 'Guardar y mantener aprobada' : 'Guardar texto'}</button><button type="button" class="bot peligro" data-a="borrar" ${ids(p)}>Borrar</button></div></form>${pide}` : `<p class="texto">${e(p.texto)}</p>`}</div>`;
   if (dejado) $('#ficha [name=pedido]')?.setRangeText(dejado);
   if (!d.open) { d.showModal(); d.scrollTop = 0; }
 }
+document.addEventListener('change', (ev) => { const t = ev.target, k = t.dataset?.sel; if (!k || !elegidas) return; if (ocupado) { t.checked = !t.checked; return; } t.checked ? elegidas.add(k) : elegidas.delete(k); $('.tanda').outerHTML = tanda(todas().filter(PEND)); });
 document.addEventListener('click', (ev) => {
   const b = ev.target.closest('button'); if (!b) { if (ev.target.tagName === 'DIALOG') ev.target.close(); return; }
-  if (b.dataset.e) return; if (haciendo) return toast('Se está haciendo el vídeo. Espera un momento.');
-  if (b.dataset.v) { vista = b.dataset.v; pinta(); scrollTo(0, 0); return; }
+  if (b.dataset.e) return; if (ocupado) return; if (haciendo) return toast('Se está haciendo el vídeo. Espera un momento.');
+  if (b.dataset.v) { elegidas = null; vista = b.dataset.v; pinta(); scrollTo(0, 0); return; }
   if ('t' in b.dataset) { tipoR = b.dataset.t; pinta(); return; }
-  if ('f' in b.dataset) { filtro = b.dataset.f; pinta(); return; }
+  if ('f' in b.dataset) { elegidas &&= new Set(); filtro = b.dataset.f; pinta(); return; }
   const a = b.dataset.a;
   if (a === 'ver') { const p = datos[b.dataset.c]?.publicaciones.find((x) => x.id === b.dataset.id); if (p) ficha({ ...p, cuenta: b.dataset.c }); }
   if (a === 'cerrar') b.closest('dialog').close();
@@ -343,7 +374,13 @@ document.addEventListener('click', (ev) => {
   if (a === 'quitar-si') quitarSi(b);
   if (a === 'negocio') negocio(b.dataset.c);
   if (a === 'quitar-foto') { b.disabled = true; fotos(b.dataset.c, () => pide(cta(b.dataset.c), '', { accion: 'quitar_foto', foto: +b.dataset.foto })).catch(() => toast('No se ha podido quitar la foto. Prueba otra vez.')); }
-  if (a === 'descartar') { if (b.dataset.si) cambia(b, a); else { b.dataset.si = 1; b.textContent = 'Sí, descartar'; } }
+  if (a === 'elegir') { elegidas = new Set(); pinta(); }
+  if (a === 'elegir-no') { elegidas = null; pinta(); }
+  if (a === 'elegir-todas') { const l = todas().filter((p) => PEND(p) && editable(p)).map((p) => `${p.cuenta}|${p.id}`); elegidas = new Set(l.every((k) => elegidas.has(k)) ? [] : l); pinta(); }
+  if (a === 'pausar-varias') pausaVarias();
+  if (a === 'borrar-varias') borra([...elegidas]);
+  if (a === 'borrar') { if (sinGuardar()) toast('Has cambiado el texto. Guárdalo o cierra antes de borrar.'); else if (sinGuardar('pedido')) toast('Has escrito un cambio. Pídelo o bórralo antes.'); else { b.disabled = true; borra([`${b.dataset.c}|${b.dataset.id}`]); } }
+  if (a === 'borrar-si') borraSi();
   if (a === 'aprobar' || a === 'pausar') { if (sinGuardar()) toast(`Has cambiado el texto. Guárdalo antes de ${a}.`); else if (sinGuardar('pedido')) toast('Has escrito un cambio. Pídelo o bórralo antes.'); else cambia(b, a); }
   if (a === 'anular') { if (sinGuardar()) toast('Has cambiado el texto. Guárdalo primero.'); else cambia(b, 'pedir', ''); }
   if (a === 'actualizar') { b.disabled = true; b.textContent = 'Actualizando…'; carga(); }
